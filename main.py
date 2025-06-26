@@ -26,19 +26,25 @@ def main():
 
         # Initialize tracking every 30 frames or at the beginning
         if frame_count % 30 == 0 or not tracking_initialized:
-            results = detector.detect(frame)
-            tracker.init_trackers(frame, results)
+            players, ball = detector.detect(frame)
+            tracker.init_trackers(frame, players)
             tracking_initialized = True
 
         # Update tracked boxes
         success, boxes = tracker.update(frame)
 
-        # Draw tracking boxes
+        # Draw player tracking boxes
         if success:
             for i, box in enumerate(boxes):
                 x, y, w, h = [int(v) for v in box]
                 cv2.rectangle(frame, (x, y), (x + w, y + h), (0, 255, 0), 2)
                 cv2.putText(frame, f'Player {i}', (x, y - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 2)
+
+        # Draw the ball if detected
+        if tracking_initialized and ball:
+            x, y, w, h = [int(v) for v in ball]
+            cv2.rectangle(frame, (x, y), (x + w, y + h), (0, 0, 255), 2)
+            cv2.putText(frame, 'Ball', (x, y - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
 
         cv2.imshow("Football Tracking", frame)
 
