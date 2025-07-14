@@ -1,4 +1,5 @@
 import cv2
+import time
 from src.detection.detector import YOLODetector
 from src.tracking.tracker import PlayerTracker
 from src.analysis.field_analyzer import FieldAnalyzer
@@ -13,10 +14,11 @@ def main():
         print("Error: Could not open video.")
         return
 
+    frame_skip = 2
+    
     detector = YOLODetector()
     tracker = PlayerTracker()
     
-    # Initialize tactical analysis components
     field_analyzer = FieldAnalyzer()
     formation_analyzer = FormationAnalyzer()
     event_detector = TacticalEventDetector()
@@ -25,43 +27,56 @@ def main():
     frame_count = 0
     tracking_initialized = False
     field_detected = False
-
+    last_detection_frame = 0
+    detection_interval = 30 
+    current_ball = None
+    
+    fps_counter = 0
+    start_time = time.time()
+    
     while True:
         ret, frame = cap.read()
         if not ret:
             break
 
         frame_count += 1
+        
+        if frame_count % frame_skip != 0:
+            continue
+            
+        run_detection = False
 
-        # Detect field boundaries (every 60 frames)
-        if frame_count % 60 == 0 or not field_detected:
+        if frame_count % 120 == 0 or not field_detected:
             field_corners = field_analyzer.detect_field(frame)
             if field_corners is not None:
                 field_detected = True
 
-        # Initialize tracking every 30 frames or at the beginning
-        if frame_count % 30 == 0 or not tracking_initialized:
-            players, ball = detector.detect(frame)
+        if frame_count - last_detection_frame >= detection_interval or not tracking_initialized:
+            players, current_ball = detector.detect(frame)
+            run_detection = True
+            last_detection_frame = frame_count
+            
             if players:
                 tracker.init_trackers(frame, players)
                 tracking_initialized = True
 
-        # Update tracked boxes
         success, boxes = tracker.update(frame)
         
-        # Get current ball position
-        _, current_ball = detector.detect(frame)
+        # Use last known ball position if no recent detection
+        if not run_detection:
+            pass
         
-        # Perform tactical analysis
-        player_positions = []
-        if success:
-            player_positions = [(int(box[0] + box[2]/2), int(box[1] + box[3]/2)) for box in boxes]
-            
-        ball_position = None
-        if current_ball:
-            ball_position = (int(current_ball[0] + current_ball[2]/2), int(current_ball[1] + current_ball[3]/2))
-            
-        analysis = tactical_analyzer.analyze_frame(frame, player_positions, ball_position)
+        analysis = None
+        if frame_count % 10 == 0:
+            player_positions = []
+            if success:
+                player_positions = [(int(box[0] + box[2]/2), int(box[1] + box[3]/2)) for box in boxes]
+                
+            ball_position = None
+            if current_ball:
+                ball_position = (int(current_ball[0] + current_ball[2]/2), int(current_ball[1] + current_ball[3]/2))
+                
+            analysis = tactical_analyzer.analyze_frame(frame, player_positions, ball_position)
 
         # Draw player tracking boxes with tactical info
         if success:
@@ -70,18 +85,27 @@ def main():
                 cv2.rectangle(frame, (x, y), (x + w, y + h), (0, 255, 0), 2)
                 cv2.putText(frame, f'P{i}', (x, y - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 2)
 
-        # Draw the ball
         if current_ball:
             x, y, w, h = [int(v) for v in current_ball]
             cv2.rectangle(frame, (x, y), (x + w, y + h), (0, 0, 255), 2)
             cv2.putText(frame, 'Ball', (x, y - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
 
-        # Draw field boundaries
         if field_detected and field_analyzer.field_corners is not None:
             cv2.polylines(frame, [field_analyzer.field_corners.astype(int)], True, (255, 255, 0), 2)
 
-        # Display tactical analysis
-        _draw_tactical_overlay(frame, analysis)
+        if analysis:
+            _draw_tactical_overlay(frame, analysis)
+        
+        fps_counter += 1
+        if fps_counter % 30 == 0:
+            elapsed = time.time() - start_time
+            fps = fps_counter / elapsed
+            print(f"FPS: {fps:.1f}")
+            
+        cv2.putText(frame, f"Frame: {frame_count}", (10, frame.shape[0] - 30), 
+                   cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
+        cv2.putText(frame, f"Processing every {frame_skip} frames", (10, frame.shape[0] - 10), 
+                   cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
 
         cv2.imshow("Football Tactical Analysis", frame)
 
@@ -91,7 +115,6 @@ def main():
     cap.release()
     cv2.destroyAllWindows()
     
-    # Print match summary
     summary = tactical_analyzer.get_match_summary()
     print("\n=== MATCH TACTICAL SUMMARY ===")
     print(f"Frames analyzed: {summary.get('total_frames_analyzed', 0)}")
@@ -106,7 +129,6 @@ def _draw_tactical_overlay(frame, analysis):
     height, width = frame.shape[:2]
     overlay_y = 30
     
-    # Display formations
     formations = analysis.get('formations')
     if formations:
         for team, formation in formations.items():
@@ -114,16 +136,14 @@ def _draw_tactical_overlay(frame, analysis):
             cv2.putText(frame, text, (10, overlay_y), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
             overlay_y += 25
     
-    # Display recent events
     events = analysis.get('events', [])
-    for event in events[-3:]:  # Show last 3 events
+    for event in events[-3:]:
         event_text = f"{event['type']}"
         cv2.putText(frame, event_text, (10, overlay_y), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 2)
         overlay_y += 20
     
-    # Display tactical insights
     insights = analysis.get('tactical_insights', [])
-    for insight in insights[-2:]:  # Show last 2 insights
+    for insight in insights[-2:]:
         if len(insight) > 40:
             insight = insight[:37] + "..."
         cv2.putText(frame, insight, (10, overlay_y), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (255, 255, 0), 1)

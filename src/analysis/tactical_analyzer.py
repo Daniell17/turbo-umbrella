@@ -17,14 +17,12 @@ class TacticalAnalyzer:
             'tactical_insights': []
         }
         
-        # Formation analysis
         if len(player_positions) >= 8:
             formations = self.formation_analyzer.detect_formation(
                 player_positions, self.field_analyzer
             )
             analysis['formations'] = formations
             
-        # Event detection
         frame_data = {
             'player_positions': player_positions,
             'ball_position': ball_position
@@ -32,11 +30,9 @@ class TacticalAnalyzer:
         events = self.event_detector.detect_events(frame_data)
         analysis['events'] = events
         
-        # Positioning analysis
         positioning = self._analyze_positioning(player_positions, ball_position)
         analysis['positioning'] = positioning
         
-        # Generate tactical insights
         insights = self._generate_insights(analysis)
         analysis['tactical_insights'] = insights
         
@@ -106,7 +102,6 @@ class TacticalAnalyzer:
         """Generate tactical insights based on current analysis"""
         insights = []
         
-        # Formation insights
         formations = analysis.get('formations')
         if formations:
             formation_analysis = self.formation_analyzer.get_formation_strength(formations)
@@ -115,7 +110,6 @@ class TacticalAnalyzer:
                 insights.extend([f"  + {s}" for s in data['strengths']])
                 insights.extend([f"  - {w}" for w in data['weaknesses']])
         
-        # Positioning insights
         positioning = analysis.get('positioning')
         if positioning:
             compactness = positioning['compactness']
@@ -130,7 +124,6 @@ class TacticalAnalyzer:
             elif width < 20:
                 insights.append("Narrow formation - limited attacking options")
         
-        # Event-based insights
         events = analysis.get('events', [])
         for event in events:
             if event['type'] == 'pressing':
@@ -149,7 +142,6 @@ class TacticalAnalyzer:
             
         event_summary = self.event_detector.get_event_summary()
         
-        # Calculate average positioning metrics
         positioning_data = [
             a['positioning'] for a in self.analysis_history 
             if a['positioning'] is not None
@@ -163,7 +155,6 @@ class TacticalAnalyzer:
                 'avg_depth': np.mean([p['depth'] for p in positioning_data])
             }
         
-        # Most common formations
         formations_seen = []
         for analysis in self.analysis_history:
             if analysis['formations']:

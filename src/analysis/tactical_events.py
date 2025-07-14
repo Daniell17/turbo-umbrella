@@ -62,7 +62,7 @@ class TacticalEventDetector:
             
         ball_movement = np.linalg.norm(np.array(ball_pos) - np.array(self.last_ball_position))
         
-        if ball_movement > 20:  # Significant ball movement
+        if ball_movement > 20:
             phase = self._determine_phase(ball_pos, player_positions)
             return {
                 'type': 'phase_transition',
@@ -76,12 +76,10 @@ class TacticalEventDetector:
         """Detect specific tactical actions"""
         events = []
         
-        # Detect potential pressing
         pressing = self._detect_pressing(ball_pos, player_positions)
         if pressing:
             events.append(pressing)
             
-        # Detect offsides situations
         offside = self._detect_offside(ball_pos, player_positions)
         if offside:
             events.append(offside)
@@ -105,7 +103,6 @@ class TacticalEventDetector:
     
     def _detect_offside(self, ball_pos, player_positions):
         """Detect potential offside situations"""
-        # Simplified offside detection
         x_coords = [pos[0] for pos in player_positions]
         if not x_coords:
             return None

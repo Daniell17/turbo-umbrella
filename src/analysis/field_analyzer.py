@@ -9,26 +9,28 @@ class FieldAnalyzer:
         
     def detect_field(self, frame):
         """Detect field boundaries using line detection and green color filtering"""
-        hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+        height, width = frame.shape[:2]
+        scale = 0.5
+        small_frame = cv2.resize(frame, (int(width * scale), int(height * scale)))
         
-        # Green field mask
+        hsv = cv2.cvtColor(small_frame, cv2.COLOR_BGR2HSV)
+        
         lower_green = np.array([40, 40, 40])
         upper_green = np.array([80, 255, 255])
         field_mask = cv2.inRange(hsv, lower_green, upper_green)
         
-        # Find largest contour (field)
         contours, _ = cv2.findContours(field_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         if not contours:
             return None
             
         field_contour = max(contours, key=cv2.contourArea)
         
-        # Approximate to quadrilateral
         epsilon = 0.02 * cv2.arcLength(field_contour, True)
         field_corners = cv2.approxPolyDP(field_contour, epsilon, True)
         
         if len(field_corners) >= 4:
-            self.field_corners = field_corners[:4].reshape(-1, 2)
+            field_corners = field_corners[:4].reshape(-1, 2) / scale
+            self.field_corners = field_corners
             self._compute_homography()
             return self.field_corners
         return None
@@ -38,12 +40,10 @@ class FieldAnalyzer:
         if self.field_corners is None:
             return
             
-        # Standard field corners in meters
         field_points = np.float32([
             [0, 0], [105, 0], [105, 68], [0, 68]
         ])
         
-        # Sort corners for consistent mapping
         corners = self._sort_corners(self.field_corners)
         self.homography_matrix = cv2.getPerspectiveTransform(corners, field_points)
     

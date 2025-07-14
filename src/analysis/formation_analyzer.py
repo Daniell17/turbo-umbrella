@@ -16,7 +16,6 @@ class FormationAnalyzer:
         if len(player_positions) < 8:
             return None
             
-        # Convert to field coordinates
         field_positions = []
         for pos in player_positions:
             field_pos = field_analyzer.pixel_to_field_coords(pos)
@@ -26,7 +25,6 @@ class FormationAnalyzer:
         if len(field_positions) < 8:
             return None
             
-        # Separate teams by field half
         team1, team2 = self._separate_teams(field_positions)
         
         formation1 = self._analyze_team_formation(team1)
@@ -52,15 +50,12 @@ class FormationAnalyzer:
         if len(team_positions) < 6:
             return 'unknown'
             
-        # Group players by x-coordinate (lines)
         x_coords = [pos[0] for pos in team_positions]
         sorted_positions = sorted(team_positions, key=lambda p: p[0])
         
-        # Cluster into lines
         lines = self._group_into_lines(sorted_positions)
         line_counts = [len(line) for line in lines]
         
-        # Match against known formations
         return self._match_formation(line_counts)
     
     def _group_into_lines(self, positions):
@@ -70,7 +65,7 @@ class FormationAnalyzer:
             
         lines = []
         current_line = [positions[0]]
-        threshold = 8  # meters
+        threshold = 8 
         
         for i in range(1, len(positions)):
             if abs(positions[i][0] - positions[i-1][0]) < threshold:
