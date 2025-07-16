@@ -1,0 +1,41 @@
+{
+  "test_timestamp": 1752693009.8180737,
+  "test_date": "2025-07-16 21:10:09",
+  "system_status": "operational",
+  "modules_tested": [
+    "YOLO Detection",
+    "Player Tracking",
+    "Field Analysis",
+    "Formation Analysis",
+    "Tactical Events",
+    "Heatmap Analysis",
+    "Pass Analysis",
+    "Attack Analysis",
+    "Defense Analysis",
+    "Tactical Insights Engine"
+  ],
+  "api_endpoints": [
+    "Basic analysis endpoints",
+    "Advanced heatmap endpoints",
+    "Pass network endpoints",
+    "Attack analysis endpoints",
+    "Defense analysis endpoints",
+    "Tactical insights endpoints",
+    "Comprehensive analysis endpoints"
+  ],
+  "performance_notes": {
+    "frame_processing": "Optimized for 60 FPS",
+    "analysis_frequency": "Every 15 frames for real-time",
+    "advanced_analysis": "Every 5 seconds for performance"
+  },
+  "features_available": {
+    "real_time_analysis": true,
+    "formation_detection": true,
+    "tactical_events": true,
+    "heatmap_generation": true,
+    "pass_network_analysis": true,
+    "attack_pattern_recognition": true,
+    "defensive_analysis": true,
+    "ai_tactical_insights": true
+  }
+}

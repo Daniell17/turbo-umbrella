@@ -92,6 +92,10 @@ def main():
 
         if analysis:
             _draw_tactical_overlay(frame, analysis)
+            
+            # Display advanced insights if available
+            if hasattr(analysis, 'get') and analysis.get('advanced_analysis'):
+                _draw_advanced_insights(frame, analysis['advanced_analysis'])
 
         fps_counter += 1
         if fps_counter % 30 == 0:  # More frequent FPS updates
@@ -143,6 +147,71 @@ def _draw_tactical_overlay(frame, analysis):
             insight = insight[:37] + "..."
         cv2.putText(frame, insight, (10, overlay_y), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (255, 255, 0), 1)
         overlay_y += 18
+
+def _draw_advanced_insights(frame, advanced_analysis):
+    """Draw advanced tactical insights on frame"""
+    height, width = frame.shape[:2]
+    
+    # Draw performance metrics
+    if 'performance_metrics' in advanced_analysis:
+        y_offset = 150
+        for team, metrics in advanced_analysis['performance_metrics'].items():
+            performance_text = f"{team}: Performance {metrics.get('overall_performance', 0):.2f}"
+            cv2.putText(frame, performance_text, (10, y_offset), 
+                       cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
+            y_offset += 20
+    
+    # Draw tactical insights
+    if 'tactical_insights' in advanced_analysis:
+        insights = advanced_analysis['tactical_insights']
+        
+        # Draw tactical styles
+        if 'tactical_styles' in insights:
+            y_offset = 200
+            for team, style_data in insights['tactical_styles'].items():
+                style_text = f"{team}: {style_data.get('primary_style', 'unknown').replace('_', ' ')}"
+                cv2.putText(frame, style_text, (10, y_offset), 
+                           cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 1)
+                y_offset += 20
+        
+        # Draw momentum analysis
+        if 'momentum_analysis' in insights:
+            momentum = insights['momentum_analysis']
+            y_offset = 250
+            for team, team_momentum in momentum.items():
+                if isinstance(team_momentum, dict):
+                    momentum_value = team_momentum.get('current_momentum', 0)
+                    momentum_text = f"{team} momentum: {momentum_value:.2f}"
+                    cv2.putText(frame, momentum_text, (10, y_offset), 
+                               cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 100, 100), 1)
+                    y_offset += 20
+    
+    # Draw live insights
+    if 'live_insights' in advanced_analysis:
+        live_insights = advanced_analysis['live_insights']
+        if live_insights:
+            # Show most recent insight
+            recent_insight = live_insights[-1] if live_insights else None
+            if recent_insight and isinstance(recent_insight, dict):
+                insight_text = recent_insight.get('content', 'Live insight available')
+                # Truncate long insights for display
+                if len(insight_text) > 50:
+                    insight_text = insight_text[:47] + "..."
+                cv2.putText(frame, f"LIVE: {insight_text}", (10, height - 30), 
+                           cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1)
+    
+    # Draw attack/defense indicators if available
+    if 'attack_analysis' in advanced_analysis:
+        attack_data = advanced_analysis['attack_analysis']
+        y_offset = height - 60
+        for team, attack_info in attack_data.items():
+            if isinstance(attack_info, dict) and 'threat_level' in attack_info:
+                threat = attack_info['threat_level']
+                color = (0, 255, 0) if threat > 0.7 else (0, 255, 255) if threat > 0.4 else (255, 255, 255)
+                cv2.putText(frame, f"{team} threat: {threat:.2f}", (10, y_offset), 
+                           cv2.FONT_HERSHEY_SIMPLEX, 0.4, color, 1)
+                y_offset -= 15
+
 
 if __name__ == "__main__":
     main()
