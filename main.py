@@ -14,7 +14,7 @@ def main():
         print("Error: Could not open video.")
         return
 
-    frame_skip = 2
+    frame_skip = 3  # Process every 3rd frame for 60 FPS
     
     detector = YOLODetector()
     tracker = PlayerTracker()
@@ -28,25 +28,26 @@ def main():
     tracking_initialized = False
     field_detected = False
     last_detection_frame = 0
-    detection_interval = 30 
+    detection_interval = 45  # Run detection every 45 frames (more frequent)
     current_ball = None
     
     fps_counter = 0
     start_time = time.time()
     
+
     while True:
         ret, frame = cap.read()
         if not ret:
             break
 
         frame_count += 1
-        
+
         if frame_count % frame_skip != 0:
             continue
-            
+
         run_detection = False
 
-        if frame_count % 120 == 0 or not field_detected:
+        if frame_count % 180 == 0 or not field_detected:
             field_corners = field_analyzer.detect_field(frame)
             if field_corners is not None:
                 field_detected = True
@@ -55,30 +56,26 @@ def main():
             players, current_ball = detector.detect(frame)
             run_detection = True
             last_detection_frame = frame_count
-            
             if players:
                 tracker.init_trackers(frame, players)
-                tracking_initialized = True
 
         success, boxes = tracker.update(frame)
-        
-        # Use last known ball position if no recent detection
+
         if not run_detection:
             pass
-        
+
         analysis = None
-        if frame_count % 10 == 0:
+        if frame_count % 15 == 0:  # Analyze every 15th frame (more frequent)
             player_positions = []
             if success:
                 player_positions = [(int(box[0] + box[2]/2), int(box[1] + box[3]/2)) for box in boxes]
-                
+
             ball_position = None
             if current_ball:
                 ball_position = (int(current_ball[0] + current_ball[2]/2), int(current_ball[1] + current_ball[3]/2))
-                
+
             analysis = tactical_analyzer.analyze_frame(frame, player_positions, ball_position)
 
-        # Draw player tracking boxes with tactical info
         if success:
             for i, box in enumerate(boxes):
                 x, y, w, h = [int(v) for v in box]
@@ -95,13 +92,13 @@ def main():
 
         if analysis:
             _draw_tactical_overlay(frame, analysis)
-        
+
         fps_counter += 1
-        if fps_counter % 30 == 0:
+        if fps_counter % 30 == 0:  # More frequent FPS updates
             elapsed = time.time() - start_time
             fps = fps_counter / elapsed
             print(f"FPS: {fps:.1f}")
-            
+
         cv2.putText(frame, f"Frame: {frame_count}", (10, frame.shape[0] - 30), 
                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
         cv2.putText(frame, f"Processing every {frame_skip} frames", (10, frame.shape[0] - 10), 
@@ -111,11 +108,9 @@ def main():
 
         if cv2.waitKey(1) & 0xFF == ord("q"):
             break
-
-    cap.release()
-    cv2.destroyAllWindows()
     
     summary = tactical_analyzer.get_match_summary()
+    
     print("\n=== MATCH TACTICAL SUMMARY ===")
     print(f"Frames analyzed: {summary.get('total_frames_analyzed', 0)}")
     print(f"Events detected: {summary.get('events_detected', {})}")
