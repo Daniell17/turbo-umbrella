@@ -59,6 +59,7 @@ class AnalysisProcessor:
     async def process_video(self, analysis_id: str, video_path: str):
         """Process video and store results"""
         try:
+            print(f"Starting analysis for {analysis_id}, video: {video_path}")
             analysis_storage[analysis_id]["status"] = "processing"
             analysis_storage[analysis_id]["progress"] = 0
             
@@ -68,6 +69,7 @@ class AnalysisProcessor:
             
             total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
             analysis_storage[analysis_id]["total_frames"] = total_frames
+            print(f"Video has {total_frames} frames")
             
             frame_count = 0
             tracking_initialized = False
@@ -95,57 +97,86 @@ class AnalysisProcessor:
                 analysis_storage[analysis_id]["progress"] = progress
                 analysis_storage[analysis_id]["current_frame"] = frame_count
                 
+                if frame_count % 100 == 0:  # Log progress every 100 frames
+                    print(f"Processing frame {frame_count}/{total_frames} ({progress}%)")
+                
                 run_detection = False
                 
                 # Field detection
                 if frame_count % 180 == 0 or not field_detected:
-                    field_corners = self.field_analyzer.detect_field(frame)
-                    if field_corners is not None:
-                        field_detected = True
+                    try:
+                        field_corners = self.field_analyzer.detect_field(frame)
+                        if field_corners is not None:
+                            field_detected = True
+                            print(f"Field detected at frame {frame_count}")
+                    except Exception as e:
+                        print(f"Field detection error: {e}")
                 
                 # YOLO detection
                 if frame_count - last_detection_frame >= detection_interval or not tracking_initialized:
-                    players, current_ball = self.detector.detect(frame)
-                    run_detection = True
-                    last_detection_frame = frame_count
-                    if players:
-                        self.tracker.init_trackers(frame, players)
-                        tracking_initialized = True
+                    try:
+                        players, current_ball = self.detector.detect(frame)
+                        run_detection = True
+                        last_detection_frame = frame_count
+                        if players:
+                            self.tracker.init_trackers(frame, players)
+                            tracking_initialized = True
+                            print(f"Initialized tracking with {len(players)} players at frame {frame_count}")
+                    except Exception as e:
+                        print(f"Detection error at frame {frame_count}: {e}")
                 
                 # Update tracking
-                success, boxes = self.tracker.update(frame)
+                try:
+                    success, boxes = self.tracker.update(frame)
+                except Exception as e:
+                    print(f"Tracking error at frame {frame_count}: {e}")
+                    success, boxes = False, []
                 
                 # Tactical analysis
                 if frame_count % 15 == 0:
-                    player_positions = []
-                    if success:
-                        player_positions = [
-                            (int(box[0] + box[2]/2), int(box[1] + box[3]/2)) 
-                            for box in boxes
-                        ]
-                    
-                    ball_position = None
-                    if current_ball:
-                        ball_position = (
-                            int(current_ball[0] + current_ball[2]/2), 
-                            int(current_ball[1] + current_ball[3]/2)
+                    try:
+                        player_positions = []
+                        if success:
+                            player_positions = [
+                                (int(box[0] + box[2]/2), int(box[1] + box[3]/2)) 
+                                for box in boxes
+                            ]
+                        
+                        ball_position = None
+                        if current_ball:
+                            ball_position = (
+                                int(current_ball[0] + current_ball[2]/2), 
+                                int(current_ball[1] + current_ball[3]/2)
+                            )
+                        
+                        analysis = self.tactical_analyzer.analyze_frame(
+                            frame, player_positions, ball_position
                         )
-                    
-                    analysis = self.tactical_analyzer.analyze_frame(
-                        frame, player_positions, ball_position
-                    )
-                    
-                    # Convert to API model
-                    api_result = self._convert_to_api_model(analysis)
-                    results.append(api_result)
+                        
+                        # Convert to API model
+                        api_result = self._convert_to_api_model(analysis)
+                        results.append(api_result)
+                        
+                        if len(results) % 10 == 0:  # Log every 10 analysis results
+                            print(f"Generated {len(results)} analysis results")
+                            
+                    except Exception as e:
+                        print(f"Tactical analysis error at frame {frame_count}: {e}")
             
             cap.release()
+            print(f"Video processing completed. Generated {len(results)} analysis results")
             
             # Store final results
             analysis_storage[analysis_id]["status"] = "completed"
             analysis_storage[analysis_id]["progress"] = 100
             analysis_storage[analysis_id]["results"] = results
-            analysis_storage[analysis_id]["summary"] = self.tactical_analyzer.get_match_summary()
+            
+            try:
+                analysis_storage[analysis_id]["summary"] = self.tactical_analyzer.get_match_summary()
+                print("Match summary generated successfully")
+            except Exception as e:
+                print(f"Error generating summary: {e}")
+                analysis_storage[analysis_id]["summary"] = {}
             
             # Save to file with advanced analysis
             results_file = RESULTS_DIR / f"{analysis_id}.json"
@@ -168,20 +199,25 @@ class AnalysisProcessor:
                         advanced_analysis_data = getattr(result, 'advanced_analysis', {})
                         break
             
-            with open(results_file, 'w') as f:
-                json.dump({
-                    "analysis_id": analysis_id,
-                    "results": [r.dict() if hasattr(r, 'dict') else r for r in results],
-                    "summary": analysis_storage[analysis_id]["summary"],
-                    "advanced_analysis": advanced_analysis_data,
-                    "metadata": {
-                        "total_frames": total_frames,
-                        "processed_frames": frame_count,
-                        "filename": analysis_storage[analysis_id]["filename"]
-                    }
-                }, f, indent=2)
+            try:
+                with open(results_file, 'w') as f:
+                    json.dump({
+                        "analysis_id": analysis_id,
+                        "results": [r.dict() if hasattr(r, 'dict') else r for r in results],
+                        "summary": analysis_storage[analysis_id]["summary"],
+                        "advanced_analysis": advanced_analysis_data,
+                        "metadata": {
+                            "total_frames": total_frames,
+                            "processed_frames": frame_count,
+                            "filename": analysis_storage[analysis_id]["filename"]
+                        }
+                    }, f, indent=2)
+                print(f"Results saved to {results_file}")
+            except Exception as e:
+                print(f"Error saving results: {e}")
                 
         except Exception as e:
+            print(f"Critical error in video processing: {e}")
             analysis_storage[analysis_id]["status"] = "failed"
             analysis_storage[analysis_id]["error"] = str(e)
     
@@ -250,7 +286,12 @@ async def upload_and_analyze_video(
     video: UploadFile = File(...)
 ):
     """Upload video and start analysis"""
-    if not video.content_type.startswith('video/'):
+    print(f"Received file: {video.filename}, content_type: {video.content_type}")
+    
+    # More flexible content type checking
+    if not (video.content_type and 
+            (video.content_type.startswith('video/') or 
+             video.filename.lower().endswith(('.mp4', '.avi', '.mov', '.mkv', '.wmv')))):
         raise HTTPException(status_code=400, detail="File must be a video")
     
     # Generate unique analysis ID
@@ -261,6 +302,8 @@ async def upload_and_analyze_video(
     with open(video_path, "wb") as buffer:
         content = await video.read()
         buffer.write(content)
+    
+    print(f"Video saved to: {video_path}")
     
     # Initialize analysis storage
     analysis_storage[analysis_id] = {
