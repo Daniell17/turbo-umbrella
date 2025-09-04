@@ -1,0 +1,17 @@
+{
+    "pythonPath": "C:\\Users\\danie\\AppData\\Local\\Programs\\Python\\Python313\\python.exe",
+    "venvPath": ".",
+    "reportMissingImports": "warning",
+    "reportMissingTypeStubs": false,
+    "include": [
+        "src",
+        "api",
+        "main.py",
+        "quick_start.py"
+    ],
+    "exclude": [
+        "**/node_modules",
+        "**/__pycache__",
+        "**/.*"
+    ]
+}
