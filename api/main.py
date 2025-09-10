@@ -173,7 +173,6 @@ class AnalysisProcessor:
                             frame, player_positions, ball_position
                         )
                         
-                        # Convert to API model
                         api_result = self._convert_to_api_model(analysis)
                         results.append(api_result)
                         
@@ -186,7 +185,6 @@ class AnalysisProcessor:
             cap.release()
             print(f"Video processing completed. Generated {len(results)} analysis results")
             
-            # Store final results
             analysis_storage[analysis_id]["status"] = "completed"
             analysis_storage[analysis_id]["progress"] = 100
             analysis_storage[analysis_id]["results"] = results
@@ -198,22 +196,18 @@ class AnalysisProcessor:
                 print(f"Error generating summary: {e}")
                 analysis_storage[analysis_id]["summary"] = {}
             
-            # Save to file with advanced analysis
             results_file = RESULTS_DIR / f"{analysis_id}.json"
             
-            # Collect advanced analysis data from recent results
             advanced_analysis_data = {}
             if results:
                 recent_results = results[-5:]  # Last 5 analysis points
                 
-                # Extract advanced analysis from the most recent result
                 for result in recent_results:
                     if hasattr(result, 'dict'):
                         result_dict = result.dict()
                     else:
                         result_dict = result
                     
-                    # If advanced analysis was included in tactical analysis
                     if 'advanced_analysis' in str(result_dict):
                         # This would be populated by the enhanced tactical analyzer
                         advanced_analysis_data = getattr(result, 'advanced_analysis', {})
