@@ -17,18 +17,9 @@ from src.analysis.formation_analyzer import FormationAnalyzer
 from src.analysis.tactical_events import TacticalEventDetector
 from src.analysis.tactical_analyzer import TacticalAnalyzer
 
-# Import advanced modules
-try:
-    from src.analysis.heatmap_analyzer import HeatmapAnalyzer
-    from src.analysis.pass_analyzer import PassAnalyzer
-    from src.analysis.attack_analyzer import AttackAnalyzer
-    from src.analysis.defense_analyzer import DefenseAnalyzer
-    from src.analysis.tactical_insights_engine import TacticalInsightsEngine
-    advanced_modules_available = True
-    print("✅ All advanced analysis modules loaded successfully!")
-except ImportError as e:
-    print(f"⚠️  Some advanced modules not available: {e}")
-    advanced_modules_available = False
+# Advanced modules removed - using core analysis only
+advanced_modules_available = False
+print("ℹ️  Using core analysis modules only")
 
 def test_basic_functionality():
     """Test basic detection and tracking"""

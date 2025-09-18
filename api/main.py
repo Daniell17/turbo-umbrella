@@ -1,13 +1,11 @@
 import uuid
 import json
-import asyncio
 from pathlib import Path
 from typing import Dict, List, Optional
 from fastapi import FastAPI, UploadFile, File, HTTPException, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import cv2
-import os
 
 from src.detection.detector import YOLODetector
 from src.tracking.tracker import PlayerTracker
@@ -336,14 +334,14 @@ async def get_analysis_status(analysis_id: str):
     """Get analysis status"""
     # Check in-memory storage first
     if analysis_id in analysis_storage:
-        data = analysis_storage[analysis_id]
-        return AnalysisStatus(
-            analysis_id=analysis_id,
-            status=data["status"],
-            progress=data["progress"],
-            current_frame=data.get("current_frame"),
-            total_frames=data.get("total_frames")
-        )
+    data = analysis_storage[analysis_id]
+    return AnalysisStatus(
+        analysis_id=analysis_id,
+        status=data["status"],
+        progress=data["progress"],
+        current_frame=data.get("current_frame"),
+        total_frames=data.get("total_frames")
+    )
     
     # Check if analysis exists on disk
     saved_data = load_saved_analysis(analysis_id)
@@ -363,10 +361,10 @@ async def get_analysis_results(analysis_id: str):
     """Get analysis results"""
     # Check in-memory storage first
     if analysis_id in analysis_storage:
-        data = analysis_storage[analysis_id]
-        if data["status"] != "completed":
-            raise HTTPException(status_code=400, detail="Analysis not completed yet")
-        return data.get("results", [])
+    data = analysis_storage[analysis_id]
+    if data["status"] != "completed":
+        raise HTTPException(status_code=400, detail="Analysis not completed yet")
+    return data.get("results", [])
     
     # Check if analysis exists on disk
     saved_data = load_saved_analysis(analysis_id)
@@ -385,11 +383,11 @@ async def get_match_summary(analysis_id: str):
     """Get match summary"""
     # Check in-memory storage first
     if analysis_id in analysis_storage:
-        data = analysis_storage[analysis_id]
-        if data["status"] != "completed":
-            raise HTTPException(status_code=400, detail="Analysis not completed yet")
-        summary = data.get("summary", {})
-        return MatchSummary(**summary)
+    data = analysis_storage[analysis_id]
+    if data["status"] != "completed":
+        raise HTTPException(status_code=400, detail="Analysis not completed yet")
+    summary = data.get("summary", {})
+    return MatchSummary(**summary)
     
     # Check if analysis exists on disk
     saved_data = load_saved_analysis(analysis_id)
@@ -838,6 +836,14 @@ try:
     enhanced_routes_available = True
 except ImportError:
     enhanced_routes_available = False
+
+# Import DNA routes
+try:
+    from api.dna_routes import router as dna_router
+    app.include_router(dna_router)
+    dna_routes_available = True
+except ImportError:
+    dna_routes_available = False
 
 @app.get("/api/analysis/{analysis_id}")
 async def get_analysis_for_frontend(analysis_id: str):

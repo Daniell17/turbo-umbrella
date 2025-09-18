@@ -1,64 +1,26 @@
-from fastapi import APIRouter, HTTPException, Query, BackgroundTasks, Depends
+from fastapi import APIRouter, HTTPException, BackgroundTasks
 from fastapi.responses import StreamingResponse
 from typing import Optional, List, Dict, Any
 import json
 import asyncio
-import cv2
 import numpy as np
 from pathlib import Path
-from datetime import datetime, timedelta
-import uuid
-from collections import defaultdict
-import pandas as pd
-from sklearn.cluster import KMeans
-from sklearn.preprocessing import StandardScaler
-import joblib
-import pickle
+from datetime import datetime
 
-from api.models import (
+from api.enhanced_models import (
     AdvancedAnalysis, PlayerMetrics, TeamPerformance, 
     TacticalReport, MatchComparison, SeasonStats,
     RealTimeInsights, PredictiveAnalysis
 )
 
+try:
+    from api.main import analysis_storage
+except ImportError:
+    analysis_storage = {}
+
 router = APIRouter(prefix="/enhanced", tags=["Enhanced Analytics"])
 
-# Advanced analysis storage
 advanced_analysis_cache = {}
-player_database = {}
-team_performance_history = {}
-
-class AdvancedFootballAnalytics:
-    """Advanced football analytics engine"""
-    
-    def __init__(self):
-        self.performance_models = {}
-        self.tactical_patterns = {}
-        self.player_profiles = {}
-        self.load_analytics_models()
-    
-    def load_analytics_models(self):
-        """Load pre-trained analytics models"""
-        try:
-            # Load performance prediction models
-            self.performance_models = {
-                'goal_prediction': self._load_model('models/goal_prediction.pkl'),
-                'possession_analysis': self._load_model('models/possession_analysis.pkl'),
-                'tactical_effectiveness': self._load_model('models/tactical_effectiveness.pkl')
-            }
-            print("✅ Analytics models loaded successfully")
-        except Exception as e:
-            print(f"⚠️ Using default models: {e}")
-            self.performance_models = {}
-    
-    def _load_model(self, model_path: str):
-        """Load a trained model"""
-        try:
-            return joblib.load(model_path)
-        except:
-            return None
-
-analytics_engine = AdvancedFootballAnalytics()
 
 @router.post("/analysis/{analysis_id}/real-time-stream")
 async def start_real_time_stream(analysis_id: str, background_tasks: BackgroundTasks):
@@ -102,7 +64,6 @@ async def get_advanced_metrics(analysis_id: str):
     if data["status"] != "completed":
         raise HTTPException(status_code=400, detail="Analysis not completed yet")
     
-    # Generate advanced metrics
     advanced_metrics = {
         'analysis_id': analysis_id,
         'performance_metrics': calculate_performance_metrics(data),
@@ -205,7 +166,7 @@ def calculate_performance_metrics(data: Dict) -> Dict:
             'defensive_actions': count_defensive_actions(results, team),
             'attacking_actions': count_attacking_actions(results, team),
             'transition_speed': calculate_transition_speed(results, team),
-            'formation_effectiveness': evaluate_formation_effectiveness(results, team),
+            'formation_effectiveness': evaluate_formation_effectiveness(results),
             'set_piece_efficiency': calculate_set_piece_efficiency(results, team)
         }
         
@@ -922,3 +883,170 @@ def calculate_overall_performance(results: List) -> Dict:
         }
     
     return {'team1': 0, 'team2': 0}
+
+def calculate_player_metrics(data: Dict, player_id: str) -> Dict:
+    """Calculate player metrics - placeholder implementation"""
+    return {
+        'player_id': player_id,
+        'team': 'team1',
+        'distance_covered': 0.0,
+        'average_speed': 0.0,
+        'sprint_count': 0,
+        'max_speed': 0.0,
+        'passes_completed': 0,
+        'passes_attempted': 0,
+        'pass_accuracy': 0.0,
+        'shots_on_target': 0,
+        'shots_total': 0,
+        'tackles_won': 0,
+        'interceptions': 0,
+        'average_position': {'x': 0.0, 'y': 0.0},
+        'movement_pattern': 'unknown',
+        'influence_score': 0.0,
+        'work_rate': 0.0,
+        'positional_discipline': 0.0,
+        'expected_goals_contributed': 0.0,
+        'expected_assists': 0.0,
+        'pressure_intensity': 0.0,
+        'defensive_actions': 0,
+        'attacking_actions': 0,
+        'overall_performance': 'average',
+        'performance_score': 0.0
+    }
+
+def analyze_team_performance(data: Dict, team: Optional[str] = None) -> Dict:
+    """Analyze team performance - placeholder implementation"""
+    return {
+        'team_id': team or 'team1',
+        'team_name': None,
+        'possession_percentage': 0.0,
+        'possession_quality': 0.0,
+        'possession_zones': {},
+        'shots_on_target': 0,
+        'shots_total': 0,
+        'shot_accuracy': 0.0,
+        'expected_goals': 0.0,
+        'goals_scored': 0,
+        'attacking_efficiency': 0.0,
+        'tackles_won': 0,
+        'interceptions': 0,
+        'clearances': 0,
+        'defensive_actions': 0,
+        'defensive_efficiency': 0.0,
+        'passes_completed': 0,
+        'passes_attempted': 0,
+        'pass_accuracy': 0.0,
+        'key_passes': 0,
+        'pass_network_density': 0.0,
+        'pressing_intensity': 0.0,
+        'pressing_triggers': 0,
+        'pressing_success_rate': 0.0,
+        'high_pressure_periods': 0,
+        'transition_speed': 0.0,
+        'counter_attacks': 0,
+        'counter_attack_success': 0.0,
+        'set_pieces_won': 0,
+        'set_piece_conversion': 0.0,
+        'corners_won': 0,
+        'free_kicks_won': 0,
+        'formation_effectiveness': 0.0,
+        'tactical_coherence': 0.0,
+        'playing_style': 'mixed',
+        'overall_performance': 'average',
+        'performance_score': 0.0
+    }
+
+def compare_match_analyses(analysis_id: str, other_analysis_id: str) -> Dict:
+    """Compare two match analyses - placeholder implementation"""
+    return {
+        'comparison_id': f"{analysis_id}_vs_{other_analysis_id}",
+        'match1_id': analysis_id,
+        'match2_id': other_analysis_id,
+        'performance_comparison': {},
+        'tactical_comparison': {},
+        'style_comparison': {},
+        'statistical_differences': {},
+        'improvement_areas': {},
+        'similarities': [],
+        'differences': [],
+        'comparative_insights': [],
+        'evolution_analysis': {}
+    }
+
+def calculate_season_statistics(team_id: str, season: Optional[str] = None) -> Dict:
+    """Calculate season statistics - placeholder implementation"""
+    return {
+        'team_id': team_id,
+        'season': season or '2024',
+        'total_matches': 0,
+        'wins': 0,
+        'draws': 0,
+        'losses': 0,
+        'points': 0,
+        'goals_for': 0,
+        'goals_against': 0,
+        'goal_difference': 0,
+        'performance_trend': {},
+        'form_analysis': {},
+        'tactical_evolution': [],
+        'formation_usage': {},
+        'top_performers': [],
+        'player_development': {},
+        'expected_goals_season': 0.0,
+        'possession_average': 0.0,
+        'pass_accuracy_season': 0.0
+    }
+
+def generate_predictive_insights(analysis_id: str) -> Dict:
+    """Generate predictive insights - placeholder implementation"""
+    return {
+        'prediction_id': f"pred_{analysis_id}",
+        'analysis_id': analysis_id,
+        'next_goal_probability': {'team1': 0.0, 'team2': 0.0},
+        'goal_timing_prediction': {},
+        'match_outcome_probability': {'team1_win': 0.0, 'team2_win': 0.0, 'draw': 0.0},
+        'confidence_level': 0.0,
+        'tactical_changes_prediction': [],
+        'formation_adaptation_probability': {},
+        'player_performance_prediction': {},
+        'injury_risk_assessment': {},
+        'fatigue_impact_prediction': {},
+        'momentum_prediction': {},
+        'model_version': '1.0',
+        'model_accuracy': 0.0,
+        'factors_considered': []
+    }
+
+# Placeholder functions for analytics - return default values
+def _placeholder_int(*args) -> int: return 0
+def _placeholder_float(*args) -> float: return 0.0
+def _placeholder_list(*args) -> List: return []
+def _placeholder_dict(*args) -> Dict: return {}
+
+# Map all placeholder functions to their implementations
+count_shots_on_target = calculate_expected_goals_for_team = calculate_pressing_intensity = _placeholder_float
+count_defensive_actions = count_attacking_actions = _placeholder_int
+calculate_transition_speed = evaluate_formation_effectiveness = calculate_set_piece_efficiency = _placeholder_float
+calculate_tactical_coherence = calculate_physical_intensity = calculate_technical_quality = _placeholder_float
+track_tactical_adaptations = identify_tactical_weaknesses = identify_tactical_strengths = _placeholder_list
+generate_tactical_recommendations = classify_playing_style = analyze_momentum_patterns = _placeholder_dict
+calculate_player_influence = calculate_work_rate = calculate_positional_discipline = _placeholder_float
+compare_possession = compare_attacking_efficiency = compare_defensive_solidity = _placeholder_dict
+compare_tactical_effectiveness = compare_physical_metrics = compare_technical_quality = _placeholder_dict
+predict_tactical_changes = predict_player_performance = assess_injury_risk = _placeholder_dict
+predict_fatigue_impact = generate_player_heatmaps = generate_team_heatmaps = _placeholder_dict
+generate_pressure_heatmaps = generate_attacking_heatmaps = generate_defensive_heatmaps = _placeholder_dict
+build_pass_network = compare_pass_networks = calculate_team_pressing = _placeholder_dict
+identify_key_players = analyze_passing_patterns = identify_pressing_zones = _placeholder_list
+evaluate_pressing_effectiveness = evaluate_attacking_efficiency = identify_pressing_triggers = _placeholder_dict
+analyze_attack_to_defense_transitions = analyze_defense_to_attack_transitions = _placeholder_dict
+calculate_transition_speeds = evaluate_transition_efficiency = identify_counter_attack_opportunities = _placeholder_dict
+analyze_corner_kicks = analyze_free_kicks = analyze_penalties = analyze_throw_ins = _placeholder_dict
+analyze_set_piece_defense = calculate_team_xg = calculate_xg_by_minute = _placeholder_dict
+analyze_xg_quality = compare_xg_vs_actual = create_momentum_timeline = _placeholder_dict
+identify_momentum_shifts = analyze_momentum_factors = evaluate_momentum_impact = _placeholder_dict
+analyze_formations = analyze_pressing_strategy = analyze_possession_patterns = _placeholder_dict
+analyze_attacking_patterns = analyze_defensive_patterns = compare_team_performance_metrics = _placeholder_dict
+analyze_individual_performances = calculate_physical_metrics = calculate_technical_metrics = _placeholder_dict
+calculate_tactical_metrics = calculate_possession_statistics = calculate_passing_statistics = _placeholder_dict
+calculate_attacking_statistics = calculate_defensive_statistics = calculate_physical_statistics = _placeholder_dict
