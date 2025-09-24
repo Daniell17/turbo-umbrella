@@ -13,6 +13,7 @@ try:
 except ImportError:
     print("⚠️ OpenCV not available - video processing will be limited")
     CV2_AVAILABLE = False
+    cv2 = None  # Set to None for type checking
 
 # import analysis modules, handle if it fails
 try:
@@ -26,6 +27,13 @@ try:
 except ImportError as e:
     print(f"⚠️ Analysis modules not available: {e}")
     ANALYSIS_MODULES_AVAILABLE = False
+    # Set all to None for type checking
+    YOLODetector = None
+    PlayerTracker = None
+    FieldAnalyzer = None
+    FormationAnalyzer = None
+    TacticalEventDetector = None
+    TacticalAnalyzer = None
 from api.models import (
     AnalysisResult, MatchSummary, VideoUploadResponse, 
     AnalysisStatus, TacticalEvent, Formation, Positioning, PlayerPosition
@@ -76,7 +84,13 @@ def get_all_analysis_ids() -> List[str]:
 
 class AnalysisProcessor:
     def __init__(self):
-        if ANALYSIS_MODULES_AVAILABLE:
+        if (ANALYSIS_MODULES_AVAILABLE and 
+            YOLODetector is not None and 
+            PlayerTracker is not None and 
+            FieldAnalyzer is not None and 
+            FormationAnalyzer is not None and 
+            TacticalEventDetector is not None and 
+            TacticalAnalyzer is not None):
             self.detector = YOLODetector()
             self.tracker = PlayerTracker()
             self.field_analyzer = FieldAnalyzer()
@@ -103,8 +117,7 @@ class AnalysisProcessor:
             analysis_storage[analysis_id]["status"] = "processing"
             analysis_storage[analysis_id]["progress"] = 0
             
-            if not CV2_AVAILABLE:
-                # Mock processing when OpenCV is not available
+            if not CV2_AVAILABLE or cv2 is None:
                 print("⚠️ OpenCV not available - generating mock analysis")
                 await self._mock_video_processing(analysis_id, video_path)
                 return
@@ -151,29 +164,34 @@ class AnalysisProcessor:
                 # Field detection
                 if frame_count % 180 == 0 or not field_detected:
                     try:
-                        field_corners = self.field_analyzer.detect_field(frame)
-                        if field_corners is not None:
-                            field_detected = True
-                            print(f"Field detected at frame {frame_count}")
+                        if self.field_analyzer is not None:
+                            field_corners = self.field_analyzer.detect_field(frame)
+                            if field_corners is not None:
+                                field_detected = True
+                                print(f"Field detected at frame {frame_count}")
                     except Exception as e:
                         print(f"Field detection error: {e}")
                 
                 # YOLO detection
                 if frame_count - last_detection_frame >= detection_interval or not tracking_initialized:
                     try:
-                        players, current_ball = self.detector.detect(frame)
-                        run_detection = True
-                        last_detection_frame = frame_count
-                        if players:
-                            self.tracker.init_trackers(frame, players)
-                            tracking_initialized = True
-                            print(f"Initialized tracking with {len(players)} players at frame {frame_count}")
+                        if self.detector is not None:
+                            players, current_ball = self.detector.detect(frame)
+                            run_detection = True
+                            last_detection_frame = frame_count
+                            if players and self.tracker is not None:
+                                self.tracker.init_trackers(frame, players)
+                                tracking_initialized = True
+                                print(f"Initialized tracking with {len(players)} players at frame {frame_count}")
                     except Exception as e:
                         print(f"Detection error at frame {frame_count}: {e}")
                 
                 # Update tracking
                 try:
-                    success, boxes = self.tracker.update(frame)
+                    if self.tracker is not None:
+                        success, boxes = self.tracker.update(frame)
+                    else:
+                        success, boxes = False, []
                 except Exception as e:
                     print(f"Tracking error at frame {frame_count}: {e}")
                     success, boxes = False, []
@@ -195,15 +213,16 @@ class AnalysisProcessor:
                                 int(current_ball[1] + current_ball[3]/2)
                             )
                         
-                        analysis = self.tactical_analyzer.analyze_frame(
-                            frame, player_positions, ball_position
-                        )
-                        
-                        api_result = self._convert_to_api_model(analysis)
-                        results.append(api_result)
-                        
-                        if len(results) % 10 == 0:  # Log every 10 analysis results
-                            print(f"Generated {len(results)} analysis results")
+                        if self.tactical_analyzer is not None:
+                            analysis = self.tactical_analyzer.analyze_frame(
+                                frame, player_positions, ball_position
+                            )
+                            
+                            api_result = self._convert_to_api_model(analysis)
+                            results.append(api_result)
+                            
+                            if len(results) % 10 == 0:  # Log every 10 analysis results
+                                print(f"Generated {len(results)} analysis results")
                             
                     except Exception as e:
                         print(f"Tactical analysis error at frame {frame_count}: {e}")
@@ -216,8 +235,17 @@ class AnalysisProcessor:
             analysis_storage[analysis_id]["results"] = results
             
             try:
-                analysis_storage[analysis_id]["summary"] = self.tactical_analyzer.get_match_summary()
-                print("Match summary generated successfully")
+                if self.tactical_analyzer is not None:
+                    analysis_storage[analysis_id]["summary"] = self.tactical_analyzer.get_match_summary()
+                    print("Match summary generated successfully")
+                else:
+                    analysis_storage[analysis_id]["summary"] = {
+                        "total_frames_analyzed": len(results),
+                        "events_detected": {},
+                        "average_positioning": {},
+                        "formation_frequency": {},
+                        "tactical_phases": {}
+                    }
             except Exception as e:
                 print(f"Error generating summary: {e}")
                 analysis_storage[analysis_id]["summary"] = {}
