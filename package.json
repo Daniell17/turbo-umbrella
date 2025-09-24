@@ -1,0 +1,19 @@
+{
+  "name": "football-tactical-analysis-api",
+  "version": "1.0.0",
+  "description": "Advanced Football Tactical Analysis API with AI-powered insights",
+  "main": "api/main.py",
+  "scripts": {
+    "start": "uvicorn api.main:app --host 0.0.0.0 --port 8000",
+    "dev": "uvicorn api.main:app --reload --host 0.0.0.0 --port 8000"
+  },
+  "keywords": [
+    "football",
+    "tactical-analysis",
+    "ai",
+    "computer-vision",
+    "fastapi"
+  ],
+  "author": "Daniell Gjoka",
+  "license": "MIT"
+}
