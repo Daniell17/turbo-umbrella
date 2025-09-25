@@ -12,10 +12,10 @@ export class LocalStrategy extends PassportStrategy(Strategy) {
   }
 
   async validate(email: string, password: string): Promise<any> {
-    const user = await this.authService.validateUser(email, password);
-    if (!user) {
+    const result = await this.authService.authenticateUser(email, password);
+    if (!result) {
       throw new UnauthorizedException('Invalid credentials');
     }
-    return user;
+    return result.user;
   }
 }

@@ -1,4 +1,4 @@
-import { IsEmail, IsNotEmpty, IsString, MinLength } from 'class-validator';
+import { IsEmail, IsNotEmpty, IsString, MinLength, IsOptional } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class LoginDto {
@@ -12,10 +12,10 @@ export class LoginDto {
   @ApiProperty({
     description: 'User password',
     example: 'password123',
-    minLength: 6,
+    minLength: 8,
   })
   @IsString()
-  @MinLength(6)
+  @MinLength(8)
   password: string;
 }
 
@@ -28,21 +28,114 @@ export class RegisterDto {
   email: string;
 
   @ApiProperty({
-    description: 'User password',
-    example: 'password123',
-    minLength: 6,
+    description: 'Username',
+    example: 'johndoe',
+    minLength: 3,
   })
   @IsString()
-  @MinLength(6)
+  @MinLength(3)
+  username: string;
+
+  @ApiProperty({
+    description: 'User password',
+    example: 'password123',
+    minLength: 8,
+  })
+  @IsString()
+  @MinLength(8)
   password: string;
 
   @ApiProperty({
-    description: 'User full name',
-    example: 'John Doe',
+    description: 'First name',
+    example: 'John',
+    required: false,
+  })
+  @IsOptional()
+  @IsString()
+  firstName?: string;
+
+  @ApiProperty({
+    description: 'Last name',
+    example: 'Doe',
+    required: false,
+  })
+  @IsOptional()
+  @IsString()
+  lastName?: string;
+
+  @ApiProperty({
+    description: 'Team affiliation',
+    example: 'Manchester United',
+    required: false,
+  })
+  @IsOptional()
+  @IsString()
+  teamAffiliation?: string;
+}
+
+export class UpdateProfileDto {
+  @ApiProperty({
+    description: 'First name',
+    example: 'John',
+    required: false,
+  })
+  @IsOptional()
+  @IsString()
+  firstName?: string;
+
+  @ApiProperty({
+    description: 'Last name',
+    example: 'Doe',
+    required: false,
+  })
+  @IsOptional()
+  @IsString()
+  lastName?: string;
+
+  @ApiProperty({
+    description: 'Team affiliation',
+    example: 'Manchester United',
+    required: false,
+  })
+  @IsOptional()
+  @IsString()
+  teamAffiliation?: string;
+
+  @ApiProperty({
+    description: 'Avatar URL',
+    example: 'https://example.com/avatar.jpg',
+    required: false,
+  })
+  @IsOptional()
+  @IsString()
+  avatarUrl?: string;
+}
+
+export class ChangePasswordDto {
+  @ApiProperty({
+    description: 'Current password',
+    example: 'oldpassword123',
   })
   @IsString()
-  @IsNotEmpty()
-  fullName: string;
+  oldPassword: string;
+
+  @ApiProperty({
+    description: 'New password',
+    example: 'newpassword123',
+    minLength: 8,
+  })
+  @IsString()
+  @MinLength(8)
+  newPassword: string;
+}
+
+export class RefreshTokenDto {
+  @ApiProperty({
+    description: 'Refresh token',
+    example: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
+  })
+  @IsString()
+  refreshToken: string;
 }
 
 export class AuthResponseDto {
