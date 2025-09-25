@@ -14,6 +14,7 @@ import json
 import asyncio
 from datetime import datetime
 from pathlib import Path
+import numpy as np
 
 from api.enhanced_models import (
     AdvancedAnalysis, PlayerMetrics, TeamPerformance, 
@@ -27,8 +28,15 @@ try:
     from src.analysis.opponent_dna_analyzer import opponent_dna_analyzer, OpponentProfile, AdaptiveResponse, TacticalCompatibility
     DNA_ANALYSIS_AVAILABLE = True
 except ImportError as e:
-    print(f"⚠️ DNA analysis modules not available: {e}")
     DNA_ANALYSIS_AVAILABLE = False
+    # Create dummy objects to prevent unbound variable errors
+    tactical_dna_analyzer = None
+    opponent_dna_analyzer = None
+    TacticalDNA = None
+    TacticalGene = None
+    OpponentProfile = None
+    AdaptiveResponse = None
+    TacticalCompatibility = None
 
 # Import analysis storage
 try:
@@ -58,10 +66,10 @@ async def analyze_team_dna(
     Returns:
         Tactical DNA analysis results
     """
-    if not DNA_ANALYSIS_AVAILABLE:
+    if not DNA_ANALYSIS_AVAILABLE or opponent_dna_analyzer is None:
         raise HTTPException(status_code=503, detail="DNA analysis not available")
     
-    print(f"🧬 Starting tactical DNA analysis for team {team_id}")
+    # Starting tactical DNA analysis
     
     # Get match history if not provided
     if match_history is None:
@@ -95,7 +103,7 @@ async def get_team_dna(team_id: str):
     Returns:
         Complete tactical DNA data
     """
-    if not DNA_ANALYSIS_AVAILABLE:
+    if not DNA_ANALYSIS_AVAILABLE or tactical_dna_analyzer is None:
         raise HTTPException(status_code=503, detail="DNA analysis not available")
     
     if team_id not in tactical_dna_analyzer.dna_storage:
@@ -125,7 +133,7 @@ async def get_dna_summary(team_id: str):
     Returns:
         Tactical DNA summary
     """
-    if not DNA_ANALYSIS_AVAILABLE:
+    if not DNA_ANALYSIS_AVAILABLE or tactical_dna_analyzer is None:
         raise HTTPException(status_code=503, detail="DNA analysis not available")
     
     if team_id not in tactical_dna_analyzer.dna_storage:
@@ -184,10 +192,10 @@ async def create_opponent_profile(
     Returns:
         Opponent profile creation status
     """
-    if not DNA_ANALYSIS_AVAILABLE:
+    if not DNA_ANALYSIS_AVAILABLE or opponent_dna_analyzer is None:
         raise HTTPException(status_code=503, detail="DNA analysis not available")
     
-    print(f"🔍 Creating opponent profile for {opponent_id}")
+    # Creating opponent profile
     
     # Get match history if not provided
     if match_history is None:
@@ -221,7 +229,7 @@ async def get_opponent_profile(opponent_id: str):
     Returns:
         Opponent tactical profile
     """
-    if not DNA_ANALYSIS_AVAILABLE:
+    if not DNA_ANALYSIS_AVAILABLE or opponent_dna_analyzer is None:
         raise HTTPException(status_code=503, detail="DNA analysis not available")
     
     if opponent_id not in opponent_dna_analyzer.opponent_profiles:
@@ -253,7 +261,7 @@ async def analyze_tactical_compatibility(team_id: str, opponent_id: str):
     Returns:
         Tactical compatibility analysis
     """
-    if not DNA_ANALYSIS_AVAILABLE:
+    if not DNA_ANALYSIS_AVAILABLE or opponent_dna_analyzer is None:
         raise HTTPException(status_code=503, detail="DNA analysis not available")
     
     try:
@@ -284,7 +292,7 @@ async def get_adaptive_response(team_id: str, opponent_id: str):
     Returns:
         Adaptive response analysis
     """
-    if not DNA_ANALYSIS_AVAILABLE:
+    if not DNA_ANALYSIS_AVAILABLE or opponent_dna_analyzer is None:
         raise HTTPException(status_code=503, detail="DNA analysis not available")
     
     response_key = f"{team_id}_{opponent_id}"
@@ -317,7 +325,7 @@ async def get_counter_strategies(team_id: str, opponent_id: str):
     Returns:
         Counter-strategies for the matchup
     """
-    if not DNA_ANALYSIS_AVAILABLE:
+    if not DNA_ANALYSIS_AVAILABLE or opponent_dna_analyzer is None:
         raise HTTPException(status_code=503, detail="DNA analysis not available")
     
     try:
@@ -350,7 +358,7 @@ async def predict_opponent_performance(
     Returns:
         Performance prediction
     """
-    if not DNA_ANALYSIS_AVAILABLE:
+    if not DNA_ANALYSIS_AVAILABLE or opponent_dna_analyzer is None:
         raise HTTPException(status_code=503, detail="DNA analysis not available")
     
     if match_context is None:
@@ -386,7 +394,7 @@ async def get_dna_evolution(team_id: str, window_size: int = 5):
     Returns:
         DNA evolution timeline
     """
-    if not DNA_ANALYSIS_AVAILABLE:
+    if not DNA_ANALYSIS_AVAILABLE or tactical_dna_analyzer is None:
         raise HTTPException(status_code=503, detail="DNA analysis not available")
     
     if team_id not in tactical_dna_analyzer.dna_storage:
@@ -415,7 +423,7 @@ async def predict_dna_evolution(team_id: str, future_matches: Optional[List[Dict
     Returns:
         DNA evolution prediction
     """
-    if not DNA_ANALYSIS_AVAILABLE:
+    if not DNA_ANALYSIS_AVAILABLE or tactical_dna_analyzer is None:
         raise HTTPException(status_code=503, detail="DNA analysis not available")
     
     if team_id not in tactical_dna_analyzer.dna_storage:
@@ -450,7 +458,7 @@ async def compare_team_dna(
     Returns:
         Tactical DNA comparison
     """
-    if not DNA_ANALYSIS_AVAILABLE:
+    if not DNA_ANALYSIS_AVAILABLE or tactical_dna_analyzer is None:
         raise HTTPException(status_code=503, detail="DNA analysis not available")
     
     # Check if both teams have DNA data
@@ -486,21 +494,25 @@ async def compare_team_dna(
 # Background task functions
 async def _perform_dna_analysis(team_id: str, match_history: List[Dict]):
     """Perform tactical DNA analysis in background"""
+    if not DNA_ANALYSIS_AVAILABLE or tactical_dna_analyzer is None:
+        return
+    
     try:
         dna = tactical_dna_analyzer.analyze_team_dna(team_id, match_history)
         dna_cache[team_id] = dna
-        print(f"✅ DNA analysis completed for team {team_id}")
     except Exception as e:
-        print(f"❌ DNA analysis failed for team {team_id}: {e}")
+        pass  # Analysis failed
 
 async def _create_opponent_profile(opponent_id: str, match_history: List[Dict]):
     """Create opponent profile in background"""
+    if not DNA_ANALYSIS_AVAILABLE or opponent_dna_analyzer is None:
+        return
+    
     try:
         profile = opponent_dna_analyzer.create_opponent_profile(opponent_id, match_history)
         opponent_profiles_cache[opponent_id] = profile
-        print(f"✅ Opponent profile created for {opponent_id}")
     except Exception as e:
-        print(f"❌ Opponent profile creation failed for {opponent_id}: {e}")
+        pass  # Profile creation failed
 
 # Helper functions
 def _get_team_match_history(team_id: str) -> List[Dict]:
@@ -515,8 +527,11 @@ def _get_opponent_match_history(opponent_id: str) -> List[Dict]:
     # For now, return placeholder data
     return []
 
-def _serialize_tactical_dna(dna: TacticalDNA) -> Dict[str, Any]:
+def _serialize_tactical_dna(dna) -> Dict[str, Any]:
     """Convert TacticalDNA to JSON-serializable format"""
+    if dna is None:
+        return {}
+    
     return {
         "team_id": dna.team_id,
         "team_name": dna.team_name,
@@ -540,9 +555,9 @@ def _serialize_tactical_dna(dna: TacticalDNA) -> Dict[str, Any]:
         "mutation_history": dna.mutation_history
     }
 
-def _calculate_dna_complexity(dna: TacticalDNA) -> float:
+def _calculate_dna_complexity(dna) -> float:
     """Calculate DNA complexity score"""
-    if not dna.genes:
+    if dna is None or not dna.genes:
         return 0.0
     
     # Complexity based on number of genes, interactions, and variations
@@ -553,8 +568,16 @@ def _calculate_dna_complexity(dna: TacticalDNA) -> float:
     complexity = (gene_count * 0.4 + interaction_count * 0.3 + mutation_count * 0.3) / 10
     return min(1.0, complexity)
 
-def _analyze_evolutionary_trends(dna: TacticalDNA) -> Dict[str, Any]:
+def _analyze_evolutionary_trends(dna) -> Dict[str, Any]:
     """Analyze evolutionary trends in DNA"""
+    if dna is None:
+        return {
+            "adaptation_rate": 0.0,
+            "mutation_frequency": 0.0,
+            "selection_pressure": 0.0,
+            "genetic_drift": 0.0
+        }
+    
     return {
         "adaptation_rate": 0.6,
         "mutation_frequency": 0.3,
@@ -562,8 +585,17 @@ def _analyze_evolutionary_trends(dna: TacticalDNA) -> Dict[str, Any]:
         "genetic_drift": 0.2
     }
 
-def _extract_tactical_signature(dna: TacticalDNA) -> Dict[str, Any]:
+def _extract_tactical_signature(dna) -> Dict[str, Any]:
     """Extract tactical signature from DNA"""
+    if dna is None:
+        return {
+            "playing_style": "unknown",
+            "formation_preference": "unknown",
+            "pressing_intensity": "unknown",
+            "transition_speed": "unknown",
+            "creativity_level": "unknown"
+        }
+    
     return {
         "playing_style": "possession_based",
         "formation_preference": "4-3-3",
@@ -572,8 +604,16 @@ def _extract_tactical_signature(dna: TacticalDNA) -> Dict[str, Any]:
         "creativity_level": "high"
     }
 
-def _analyze_vulnerabilities(profile: OpponentProfile) -> Dict[str, Any]:
+def _analyze_vulnerabilities(profile) -> Dict[str, Any]:
     """Analyze opponent vulnerabilities"""
+    if profile is None:
+        return {
+            "high_vulnerability_areas": [],
+            "exploitable_patterns": [],
+            "defensive_weaknesses": [],
+            "transition_vulnerabilities": []
+        }
+    
     return {
         "high_vulnerability_areas": [],
         "exploitable_patterns": [],
@@ -581,8 +621,16 @@ def _analyze_vulnerabilities(profile: OpponentProfile) -> Dict[str, Any]:
         "transition_vulnerabilities": []
     }
 
-def _calculate_evolution_metrics(dna: TacticalDNA) -> Dict[str, Any]:
+def _calculate_evolution_metrics(dna) -> Dict[str, Any]:
     """Calculate evolution metrics"""
+    if dna is None:
+        return {
+            "evolution_rate": 0.0,
+            "adaptation_frequency": 0.0,
+            "mutation_success_rate": 0.0,
+            "genetic_stability": 0.0
+        }
+    
     return {
         "evolution_rate": 0.5,
         "adaptation_frequency": 0.6,
@@ -590,8 +638,16 @@ def _calculate_evolution_metrics(dna: TacticalDNA) -> Dict[str, Any]:
         "genetic_stability": 0.8
     }
 
-def _compare_tactical_dna(dna1: TacticalDNA, dna2: TacticalDNA) -> Dict[str, Any]:
+def _compare_tactical_dna(dna1, dna2) -> Dict[str, Any]:
     """Compare two tactical DNA profiles"""
+    if dna1 is None or dna2 is None:
+        return {
+            "similarity_score": 0.0,
+            "key_differences": [],
+            "compatibility_score": 0.0,
+            "predicted_outcome": "unknown"
+        }
+    
     return {
         "similarity_score": 0.6,
         "common_genes": [],

@@ -126,10 +126,7 @@ class RealTimeAdviceEngine:
         self._init_tactical_patterns()
         self._init_real_time_processors()
         
-        print("⚡ Real-Time Tactical Advice Engine initialized")
-        print(f"   📊 Update frequency: {self.update_frequency}s")
-        print(f"   🎯 Advice threshold: {self.advice_threshold}")
-        print(f"   ⚠️  Max active advice: {self.max_active_advice}")
+        # Real-Time Tactical Advice Engine initialized
     
     def _init_advice_models(self):
         """Initialize AI models for advice generation"""

@@ -73,13 +73,13 @@ class TacticalScenario(BaseModel):
 class MatchContext(BaseModel):
     match_id: str
     minute: int
-    score: Dict[str, int] = Field(default_factory=lambda: {"team1": 0, "team2": 0})
-    possession: Dict[str, float] = Field(default_factory=lambda: {"team1": 0.5, "team2": 0.5})
-    formations: Dict[str, str] = Field(default_factory=lambda: {"team1": "4-4-2", "team2": "4-4-2"})
-    momentum: Dict[str, float] = Field(default_factory=lambda: {"team1": 0.5, "team2": 0.5})
+    score: Dict[str, int] = Field(default_factory=dict)
+    possession: Dict[str, float] = Field(default_factory=dict)
+    formations: Dict[str, str] = Field(default_factory=dict)
+    momentum: Dict[str, float] = Field(default_factory=dict)
     recent_events: List[Dict[str, Any]] = Field(default_factory=list)
     tactical_phase: str = "first_half"
-    player_fatigue: Dict[str, float] = Field(default_factory=lambda: {"team1": 0.0, "team2": 0.0})
+    player_fatigue: Dict[str, float] = Field(default_factory=dict)
     weather_conditions: Optional[Dict[str, Any]] = None
     crowd_factor: float = 0.5
 
@@ -230,7 +230,7 @@ class UpdateContextRequest(BaseModel):
     momentum: Dict[str, float] = Field(..., description="Current momentum")
     recent_events: List[Dict[str, Any]] = Field(default_factory=list, description="Recent events")
     tactical_phase: str = Field(default="first_half", description="Current tactical phase")
-    player_fatigue: Dict[str, float] = Field(default_factory=lambda: {"team1": 0.0, "team2": 0.0}, description="Player fatigue levels")
+    player_fatigue: Dict[str, float] = Field(default_factory=dict, description="Player fatigue levels")
     weather_conditions: Optional[Dict[str, Any]] = Field(None, description="Weather conditions")
     crowd_factor: float = Field(default=0.5, description="Crowd factor")
 

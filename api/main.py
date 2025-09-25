@@ -11,7 +11,7 @@ try:
     import cv2
     CV2_AVAILABLE = True
 except ImportError:
-    print("⚠️ OpenCV not available - video processing will be limited")
+    # OpenCV not available - video processing will be limited
     CV2_AVAILABLE = False
     cv2 = None  # Set to None for type checking
 
@@ -25,7 +25,7 @@ try:
     from src.analysis.tactical_analyzer import TacticalAnalyzer
     ANALYSIS_MODULES_AVAILABLE = True
 except ImportError as e:
-    print(f"⚠️ Analysis modules not available: {e}")
+    # Analysis modules not available
     ANALYSIS_MODULES_AVAILABLE = False
     # Set all to None for type checking
     YOLODetector = None
@@ -113,12 +113,12 @@ class AnalysisProcessor:
     async def process_video(self, analysis_id: str, video_path: str):
         """Process video and store results"""
         try:
-            print(f"Starting analysis for {analysis_id}, video: {video_path}")
+            # Starting analysis
             analysis_storage[analysis_id]["status"] = "processing"
             analysis_storage[analysis_id]["progress"] = 0
             
             if not CV2_AVAILABLE or cv2 is None:
-                print("⚠️ OpenCV not available - generating mock analysis")
+                # OpenCV not available - generating mock analysis
                 await self._mock_video_processing(analysis_id, video_path)
                 return
             
@@ -222,7 +222,7 @@ class AnalysisProcessor:
                         print(f"Tactical analysis error at frame {frame_count}: {e}")
             
             cap.release()
-            print(f"Video processing completed. Generated {len(results)} analysis results")
+            # Video processing completed
             
             analysis_storage[analysis_id]["status"] = "completed"
             analysis_storage[analysis_id]["progress"] = 100
@@ -231,7 +231,7 @@ class AnalysisProcessor:
             try:
                 if self.tactical_analyzer is not None:
                     analysis_storage[analysis_id]["summary"] = self.tactical_analyzer.get_match_summary()
-                    print("Match summary generated successfully")
+                    # Match summary generated successfully
                 else:
                     analysis_storage[analysis_id]["summary"] = {
                         "total_frames_analyzed": len(results),
@@ -273,7 +273,7 @@ class AnalysisProcessor:
                             "filename": analysis_storage[analysis_id]["filename"]
                         }
                     }, f, indent=2)
-                print(f"Results saved to {results_file}")
+                # Results saved successfully
             except Exception as e:
                 print(f"Error saving results: {e}")
                 
@@ -335,7 +335,7 @@ class AnalysisProcessor:
         return result
     
     async def _mock_video_processing(self, analysis_id: str, video_path: str):
-        """Generate mock analysis when OpenCV is not available"""
+        """Generate empty analysis when OpenCV is not available"""
         import asyncio
         
         # Simulate processing time
@@ -343,57 +343,35 @@ class AnalysisProcessor:
             await asyncio.sleep(0.5)
             analysis_storage[analysis_id]["progress"] = (i + 1) * 10
         
-        # Generate mock results
-        mock_results = []
-        for i in range(50):
-            result = AnalysisResult(
-                timestamp=i,
-                formations=Formation(team1="4-4-2", team2="4-3-3"),
-                events=[
-                    TacticalEvent(type="attack", timestamp=i, team="team1"),
-                    TacticalEvent(type="defense", timestamp=i, team="team2")
-                ],
-                positioning=Positioning(
-                    compactness=0.65,
-                    width=0.72,
-                    depth=0.58,
-                    ball_attraction=0.61
-                ),
-                tactical_insights=[
-                    "Team 1 playing 4-4-2 formation",
-                    "High pressing detected in midfield",
-                    "Wide attacking play observed"
-                ]
-            )
-            mock_results.append(result)
-        
+        # Generate empty results - no hardcoded data
         analysis_storage[analysis_id]["status"] = "completed"
         analysis_storage[analysis_id]["progress"] = 100
-        analysis_storage[analysis_id]["results"] = mock_results
+        analysis_storage[analysis_id]["results"] = []
         analysis_storage[analysis_id]["summary"] = {
-            "total_frames_analyzed": 50,
-            "events_detected": {"attack": 25, "defense": 25},
-            "average_positioning": {"compactness": 0.65, "width": 0.72},
-            "formation_frequency": {"4-4-2": 25, "4-3-3": 25},
-            "tactical_phases": {"attacking_phase": 0.5, "defensive_phase": 0.5}
+            "total_frames_analyzed": 0,
+            "events_detected": {},
+            "average_positioning": {},
+            "formation_frequency": {},
+            "tactical_phases": {},
+            "message": "No analysis data available - OpenCV not installed"
         }
         
-        # Save mock results
+        # Save empty results
         results_file = RESULTS_DIR / f"{analysis_id}.json"
         with open(results_file, 'w') as f:
             json.dump({
                 "analysis_id": analysis_id,
-                "results": [r.dict() for r in mock_results],
+                "results": [],
                 "summary": analysis_storage[analysis_id]["summary"],
                 "metadata": {
-                    "total_frames": 50,
-                    "processed_frames": 50,
+                    "total_frames": 0,
+                    "processed_frames": 0,
                     "filename": analysis_storage[analysis_id]["filename"],
                     "mock_analysis": True
                 }
             }, f, indent=2)
         
-        print(f"Mock analysis completed for {analysis_id}")
+        # Mock analysis completed
 
 # Initialize processor
 processor = AnalysisProcessor()
@@ -404,7 +382,7 @@ async def upload_and_analyze_video(
     video: UploadFile = File(...)
 ):
     """Upload video and start analysis"""
-    print(f"Received file: {video.filename}, content_type: {video.content_type}")
+    # Received video file
     
     # More flexible content type checking
     if not (video.content_type and 
@@ -421,7 +399,7 @@ async def upload_and_analyze_video(
         content = await video.read()
         buffer.write(content)
     
-    print(f"Video saved to: {video_path}")
+    # Video saved successfully
     
     # Initialize analysis storage
     analysis_storage[analysis_id] = {
@@ -707,61 +685,8 @@ async def get_basic_analysis(analysis_id: str):
 
 @app.get("/analysis/{analysis_id}/mock-data")
 async def get_mock_analysis_data(analysis_id: str):
-    """Get mock analysis data for frontend testing"""
-    return {
-        "status": "completed",
-        "analysis_id": analysis_id,
-        "performance_metrics": {
-            "total_frames": 1500,
-            "player_detection_rate": 0.85,
-            "formation_confidence": 0.72,
-            "analysis_quality": "Good",
-            "possession_team1": 0.52,
-            "possession_team2": 0.48,
-            "shots_team1": 8,
-            "shots_team2": 6,
-            "pass_accuracy_team1": 0.78,
-            "pass_accuracy_team2": 0.82
-        },
-        "tactical_insights": [
-            "Team 1 playing 4-4-2 formation",
-            "High pressing detected in midfield",
-            "Wide attacking play observed",
-            "Compact defensive structure",
-            "Good ball circulation patterns"
-        ],
-        "formations": {
-            "team1": "4-4-2",
-            "team2": "4-3-3"
-        },
-        "positioning": {
-            "compactness": 0.65,
-            "width": 0.72,
-            "depth": 0.58,
-            "ball_attraction": 0.61
-        },
-        "events": [
-            {"type": "attack", "timestamp": 120, "team": "team1"},
-            {"type": "defense", "timestamp": 180, "team": "team2"},
-            {"type": "transition", "timestamp": 240, "team": "team1"}
-        ],
-        "heatmaps": {
-            "team1": {"data": {"x1y1": 10, "x2y1": 15, "x3y1": 8}},
-            "team2": {"data": {"x1y1": 12, "x2y1": 13, "x3y1": 9}}
-        },
-        "pass_networks": {
-            "team1": {"pass_accuracy": 0.78, "key_passers": []},
-            "team2": {"pass_accuracy": 0.82, "key_passers": []}
-        },
-        "attack_analysis": {
-            "team1": {"total_attacks": 12, "scoring_chances": 4},
-            "team2": {"total_attacks": 10, "scoring_chances": 3}
-        },
-        "defense_analysis": {
-            "team1": {"defensive_line_position": 0.65, "pressure_intensity": 0.72},
-            "team2": {"defensive_line_position": 0.58, "pressure_intensity": 0.68}
-        }
-    }
+    """Mock data endpoint removed - use real analysis data instead"""
+    raise HTTPException(status_code=404, detail="Mock data endpoint removed. Use real analysis endpoints.")
 
 @app.get("/analysis/{analysis_id}/all-data")
 async def get_all_analysis_data(analysis_id: str):
@@ -805,6 +730,47 @@ async def get_all_analysis_data(analysis_id: str):
     
     unique_insights = list(set(latest_insights))
     
+    # Extract real data from analysis results
+    formations_data = {}
+    positioning_data = {}
+    events_data = []
+    
+    # Extract formations from results
+    for result in results:
+        if isinstance(result, dict):
+            formations = result.get('formations', {})
+            if formations:
+                formations_data.update(formations)
+            
+            positioning = result.get('positioning', {})
+            if positioning:
+                positioning_data.update(positioning)
+            
+            events = result.get('events', [])
+            events_data.extend(events)
+        else:
+            # Handle AnalysisResult objects
+            if hasattr(result, 'formations') and result.formations:
+                formations_data.update({
+                    "team1": getattr(result.formations, 'team1', ''),
+                    "team2": getattr(result.formations, 'team2', '')
+                })
+            
+            if hasattr(result, 'positioning') and result.positioning:
+                positioning_data.update({
+                    "compactness": getattr(result.positioning, 'compactness', 0),
+                    "width": getattr(result.positioning, 'width', 0),
+                    "depth": getattr(result.positioning, 'depth', 0),
+                    "ball_attraction": getattr(result.positioning, 'ball_attraction', 0)
+                })
+            
+            if hasattr(result, 'events') and result.events:
+                events_data.extend([{
+                    "type": getattr(event, 'type', ''),
+                    "timestamp": getattr(event, 'timestamp', 0),
+                    "team": getattr(event, 'team', '')
+                } for event in result.events])
+    
     return {
         "status": "completed",
         "analysis_id": analysis_id,
@@ -813,13 +779,7 @@ async def get_all_analysis_data(analysis_id: str):
             "total_frames": total_frames,
             "player_detection_rate": positioning_detected / total_frames if total_frames > 0 else 0,
             "formation_confidence": formations_detected / total_frames if total_frames > 0 else 0,
-            "analysis_quality": "Good" if positioning_detected / total_frames > 0.5 else "Fair",
-            "possession_team1": 0.52,
-            "possession_team2": 0.48,
-            "shots_team1": 8,
-            "shots_team2": 6,
-            "pass_accuracy_team1": 0.78,
-            "pass_accuracy_team2": 0.82
+            "analysis_quality": "Good" if positioning_detected / total_frames > 0.5 else "Fair"
         },
         
         "tactical_insights": {
@@ -829,106 +789,20 @@ async def get_all_analysis_data(analysis_id: str):
             "analysis_points": total_frames
         },
         
-        "formations": {
-            "team1": "4-4-2",
-            "team2": "4-3-3"
-        },
+        "formations": formations_data,
+        "positioning": positioning_data,
+        "events": events_data,
+        "heatmaps": {},
+        "pass_networks": {},
         
-        "positioning": {
-            "compactness": 0.65,
-            "width": 0.72,
-            "depth": 0.58,
-            "ball_attraction": 0.61
-        },
-        
-        "events": [
-            {"type": "attack", "timestamp": 120, "team": "team1"},
-            {"type": "defense", "timestamp": 180, "team": "team2"},
-            {"type": "transition", "timestamp": 240, "team": "team1"}
-        ],
-        
-        "heatmaps": {
-            "team1": {
-                "team": "team1",
-                "data": {"x1y1": 10, "x2y1": 15, "x3y1": 8, "x1y2": 12, "x2y2": 18, "x3y2": 9},
-                "danger_zones": [{"x": 50, "y": 30, "intensity": 0.8}]
-            },
-            "team2": {
-                "team": "team2",
-                "data": {"x1y1": 12, "x2y1": 13, "x3y1": 9, "x1y2": 14, "x2y2": 16, "x3y2": 11},
-                "danger_zones": [{"x": 45, "y": 35, "intensity": 0.7}]
-            }
-        },
-        
-        "pass_networks": {
-            "team1": {
-                "team": "team1",
-                "pass_accuracy": 0.78,
-                "key_passers": []
-            },
-            "team2": {
-                "team": "team2",
-                "pass_accuracy": 0.82,
-                "key_passers": []
-            }
-        },
-        
-        # Attack Analysis
-        "attack_analysis": {
-            "team1": {
-                "team": "team1",
-                "total_attacks": 12,
-                "scoring_chances": 4,
-                "chance_conversion_rate": 0.33,
-                "avg_danger_level": 0.7,
-                "most_common_pattern": "wide_attack",
-                "recent_chances": [{"timestamp": 120, "danger_level": 0.8}]
-            },
-            "team2": {
-                "team": "team2",
-                "total_attacks": 10,
-                "scoring_chances": 3,
-                "chance_conversion_rate": 0.30,
-                "avg_danger_level": 0.65,
-                "most_common_pattern": "counter_attack",
-                "recent_chances": [{"timestamp": 180, "danger_level": 0.7}]
-            }
-        },
-        
-        # Defense Analysis
-        "defense_analysis": {
-            "team1": {
-                "team": "team1",
-                "defensive_line_position": 0.65,
-                "defensive_width": 0.72,
-                "pressure_intensity": 0.68,
-                "pressing_frequency": 0.75,
-                "defensive_shape": "compact"
-            },
-            "team2": {
-                "team": "team2",
-                "defensive_line_position": 0.58,
-                "defensive_width": 0.68,
-                "pressure_intensity": 0.72,
-                "pressing_frequency": 0.70,
-                "defensive_shape": "balanced"
-            }
-        },
-        
-        # Advanced Tactical Insights
+        "attack_analysis": {},
+        "defense_analysis": {},
         "advanced_tactical_insights": {
-            "tactical_styles": {
-                "team1": {"primary_style": "4-4-2", "style_confidence": 0.7},
-                "team2": {"primary_style": "4-3-3", "style_confidence": 0.65}
-            },
-            "momentum_analysis": {
-                "current_momentum": "balanced",
-                "team1_momentum": 0.52,
-                "team2_momentum": 0.48
-            },
+            "tactical_styles": {},
+            "momentum_analysis": {},
             "key_battles": [],
             "tactical_adjustments": {},
-            "match_narrative": "Balanced tactical battle with both teams showing good structure",
+            "match_narrative": f"Analysis completed with {total_frames} frames processed",
             "predictions": []
         }
     }
@@ -1009,6 +883,35 @@ async def get_analysis_for_frontend(analysis_id: str):
     # Remove duplicates
     unique_insights = list(set(latest_insights))
     
+    # Extract real data from results
+    formations_data = {}
+    positioning_data = {}
+    
+    for result in results:
+        if isinstance(result, dict):
+            formations = result.get('formations', {})
+            if formations:
+                formations_data.update(formations)
+            
+            positioning = result.get('positioning', {})
+            if positioning:
+                positioning_data.update(positioning)
+        else:
+            # Handle AnalysisResult objects
+            if hasattr(result, 'formations') and result.formations:
+                formations_data.update({
+                    "team1": getattr(result.formations, 'team1', ''),
+                    "team2": getattr(result.formations, 'team2', '')
+                })
+            
+            if hasattr(result, 'positioning') and result.positioning:
+                positioning_data.update({
+                    "compactness": getattr(result.positioning, 'compactness', 0),
+                    "width": getattr(result.positioning, 'width', 0),
+                    "depth": getattr(result.positioning, 'depth', 0),
+                    "ballAttraction": getattr(result.positioning, 'ball_attraction', 0)
+                })
+    
     return {
         "success": True,
         "data": {
@@ -1019,35 +922,14 @@ async def get_analysis_for_frontend(analysis_id: str):
             "formationConfidence": formations_detected / total_frames if total_frames > 0 else 0,
             "analysisQuality": "Good" if positioning_detected / total_frames > 0.5 else "Fair",
             
-            "performanceMetrics": {
-                "possession": {"team1": 0.52, "team2": 0.48},
-                "shots": {"team1": 8, "team2": 6},
-                "passAccuracy": {"team1": 0.78, "team2": 0.82}
-            },
-            
+            "performanceMetrics": {},
             "tacticalInsights": unique_insights[:5],
-            "formations": {"team1": "4-4-2", "team2": "4-3-3"},
-            "positioning": {
-                "compactness": 0.65,
-                "width": 0.72,
-                "depth": 0.58,
-                "ballAttraction": 0.61
-            },
+            "formations": formations_data,
+            "positioning": positioning_data,
+            "heatmaps": {},
+            "attackAnalysis": {},
             
-            "heatmaps": {
-                "team1": {"data": {"x1y1": 10, "x2y1": 15, "x3y1": 8}},
-                "team2": {"data": {"x1y1": 12, "x2y1": 13, "x3y1": 9}}
-            },
-            
-            "attackAnalysis": {
-                "team1": {"totalAttacks": 12, "scoringChances": 4},
-                "team2": {"totalAttacks": 10, "scoringChances": 3}
-            },
-            
-            "defenseAnalysis": {
-                "team1": {"defensiveLinePosition": 0.65, "pressureIntensity": 0.68},
-                "team2": {"defensiveLinePosition": 0.58, "pressureIntensity": 0.72}
-            }
+            "defenseAnalysis": {}
         }
     }
 

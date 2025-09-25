@@ -119,9 +119,7 @@ class WhatIfEngine:
         self._init_knowledge_base()
         self._init_critical_moment_detector()
         
-        print("🔍 What-If Analysis Engine initialized")
-        print(f"   📊 Min confidence threshold: {self.min_confidence_threshold}")
-        print(f"   🎯 Max alternative scenarios: {self.max_alternative_scenarios}")
+        # What-If Analysis Engine initialized
     
     def _init_causal_models(self):
         """Initialize causal inference models"""

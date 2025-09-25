@@ -122,9 +122,7 @@ class TacticalEvolutionSimulator:
         self._init_tactical_engine()
         self._init_scenario_templates()
         
-        print("🎮 Tactical Evolution Simulator initialized")
-        print(f"   📊 Target accuracy: {self.simulation_accuracy * 100}%")
-        print(f"   ⏱️  Max simulation time: {self.max_simulation_time}s")
+        # Tactical Evolution Simulator initialized
     
     def _init_match_engine(self):
         """Initialize the core match simulation engine"""
