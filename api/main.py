@@ -78,7 +78,7 @@ def get_all_analysis_ids() -> List[str]:
     """Get all available analysis IDs from saved files"""
     analysis_ids = []
     for file_path in RESULTS_DIR.glob("*.json"):
-        analysis_id = file_path.stem  # Remove .json extension
+        analysis_id = file_path.stem
         analysis_ids.append(analysis_id)
     return analysis_ids
 
@@ -147,11 +147,9 @@ class AnalysisProcessor:
                     
                 frame_count += 1
                 
-                # Skip frames for performance
                 if frame_count % frame_skip != 0:
                     continue
                 
-                # Update progress
                 progress = min(int((frame_count / total_frames) * 100), 99)
                 analysis_storage[analysis_id]["progress"] = progress
                 analysis_storage[analysis_id]["current_frame"] = frame_count
@@ -161,7 +159,6 @@ class AnalysisProcessor:
                 
                 run_detection = False
                 
-                # Field detection
                 if frame_count % 180 == 0 or not field_detected:
                     try:
                         if self.field_analyzer is not None:
@@ -172,7 +169,6 @@ class AnalysisProcessor:
                     except Exception as e:
                         print(f"Field detection error: {e}")
                 
-                # YOLO detection
                 if frame_count - last_detection_frame >= detection_interval or not tracking_initialized:
                     try:
                         if self.detector is not None:
@@ -186,7 +182,6 @@ class AnalysisProcessor:
                     except Exception as e:
                         print(f"Detection error at frame {frame_count}: {e}")
                 
-                # Update tracking
                 try:
                     if self.tracker is not None:
                         success, boxes = self.tracker.update(frame)
@@ -196,7 +191,6 @@ class AnalysisProcessor:
                     print(f"Tracking error at frame {frame_count}: {e}")
                     success, boxes = False, []
                 
-                # Tactical analysis
                 if frame_count % 15 == 0:
                     try:
                         player_positions = []
@@ -221,7 +215,7 @@ class AnalysisProcessor:
                             api_result = self._convert_to_api_model(analysis)
                             results.append(api_result)
                             
-                            if len(results) % 10 == 0:  # Log every 10 analysis results
+                            if len(results) % 10 == 0:
                                 print(f"Generated {len(results)} analysis results")
                             
                     except Exception as e:
@@ -254,7 +248,7 @@ class AnalysisProcessor:
             
             advanced_analysis_data = {}
             if results:
-                recent_results = results[-5:]  # Last 5 analysis points
+                recent_results = results[-5:]
                 
                 for result in recent_results:
                     if hasattr(result, 'dict'):
@@ -263,7 +257,6 @@ class AnalysisProcessor:
                         result_dict = result
                     
                     if 'advanced_analysis' in str(result_dict):
-                        # This would be populated by the enhanced tactical analyzer
                         advanced_analysis_data = getattr(result, 'advanced_analysis', {})
                         break
             
