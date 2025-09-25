@@ -24,16 +24,16 @@ def check_dependencies():
     print("\n🔍 Checking System Dependencies...")
     
     required_files = [
-        "src/detection/detector.py",
-        "src/tracking/tracker.py", 
-        "src/analysis/tactical_analyzer.py",
-        "src/analysis/heatmap_analyzer.py",
-        "src/analysis/pass_analyzer.py",
-        "src/analysis/attack_analyzer.py",
-        "src/analysis/defense_analyzer.py",
-        "src/analysis/tactical_insights_engine.py",
-        "api/main.py",
-        "api/advanced_routes.py",
+        "backend/core/detection/detector.py",
+        "backend/core/tracking/tracker.py", 
+        "backend/core/analysis/tactical_analyzer.py",
+        "backend/core/analysis/heatmap_analyzer.py",
+        "backend/core/analysis/pass_analyzer.py",
+        "backend/core/analysis/attack_analyzer.py",
+        "backend/core/analysis/defense_analyzer.py",
+        "backend/core/analysis/tactical_insights_engine.py",
+        "backend/api/main.py",
+        "backend/api/advanced_routes.py",
         "main.py"
     ]
     

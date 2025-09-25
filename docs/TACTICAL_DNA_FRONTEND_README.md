@@ -820,7 +820,7 @@ const DNALoadingStates = {
 
 ### 1. **Install Dependencies**
 ```bash
-npm install axios react-query @mui/material @mui/icons-material recharts
+yarn add axios react-query @mui/material @mui/icons-material recharts
 ```
 
 ### 2. **Set Up API Client**

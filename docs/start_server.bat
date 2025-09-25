@@ -8,6 +8,6 @@ echo.
 echo Press Ctrl+C to stop the server
 echo.
 
-C:\Users\danie\AppData\Local\Programs\Python\Python313\python.exe start_api.py
+C:\Users\danie\AppData\Local\Programs\Python\Python313\python.exe ../backend/api/main.py
 
 pause

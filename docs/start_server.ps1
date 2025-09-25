@@ -10,7 +10,7 @@ $pythonPath = "C:\Users\danie\AppData\Local\Programs\Python\Python313\python.exe
 
 if (Test-Path $pythonPath) {
     Write-Host "✅ Python found at: $pythonPath" -ForegroundColor Green
-    & $pythonPath start_api.py
+    & $pythonPath ../backend/api/main.py
 } else {
     Write-Host "❌ Python not found at: $pythonPath" -ForegroundColor Red
     Write-Host "Please check your Python installation." -ForegroundColor Red
