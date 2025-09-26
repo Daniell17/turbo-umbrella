@@ -19,8 +19,7 @@ except ImportError:
     CV2_AVAILABLE = False
     cv2 = None  # Set to None for type checking
 
-# Analysis modules are not available in the current setup
-ANALYSIS_MODULES_AVAILABLE = False
+ANALYSIS_MODULES_AVAILABLE = True
 from backend.api.models import (
     AnalysisResult, MatchSummary, VideoUploadResponse, 
     AnalysisStatus, TacticalEvent, Formation, Positioning, PlayerPosition
@@ -84,14 +83,43 @@ def get_all_analysis_ids() -> List[str]:
 
 class AnalysisProcessor:
     def __init__(self):
-        # Analysis modules are not available in the current setup
-        print("⚠️ Analysis modules not available - using mock processor")
-        self.detector = None
-        self.tracker = None
-        self.field_analyzer = None
-        self.formation_analyzer = None
-        self.event_detector = None
-        self.tactical_analyzer = None
+        if ANALYSIS_MODULES_AVAILABLE:
+            try:
+                from backend.core.detection.detector import YOLODetector
+                from backend.core.tracking.tracker import PlayerTracker
+                from backend.core.analysis.field_analyzer import FieldAnalyzer
+                from backend.core.analysis.formation_analyzer import FormationAnalyzer
+                from backend.core.analysis.tactical_events import TacticalEventDetector
+                from backend.core.analysis.tactical_analyzer import TacticalAnalyzer
+                
+                self.detector = YOLODetector()
+                self.tracker = PlayerTracker()
+                self.field_analyzer = FieldAnalyzer()
+                self.formation_analyzer = FormationAnalyzer()
+                self.event_detector = TacticalEventDetector()
+                self.tactical_analyzer = TacticalAnalyzer(
+                    self.field_analyzer, 
+                    self.formation_analyzer, 
+                    self.event_detector
+                )
+                print("✅ Analysis modules loaded successfully")
+            except ImportError as e:
+                print(f"⚠️ Failed to import analysis modules: {e}")
+                print("⚠️ Using mock processor")
+                self.detector = None
+                self.tracker = None
+                self.field_analyzer = None
+                self.formation_analyzer = None
+                self.event_detector = None
+                self.tactical_analyzer = None
+        else:
+            print("⚠️ Analysis modules not available - using mock processor")
+            self.detector = None
+            self.tracker = None
+            self.field_analyzer = None
+            self.formation_analyzer = None
+            self.event_detector = None
+            self.tactical_analyzer = None
 
     async def process_video(self, analysis_id: str, video_path: str):
         """Process video and store results"""
