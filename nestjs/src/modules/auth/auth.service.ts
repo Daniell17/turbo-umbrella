@@ -1,13 +1,20 @@
 import { Injectable, UnauthorizedException, ConflictException, BadRequestException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { PrismaService } from '../../common/prisma/prisma.service';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
 import * as bcrypt from 'bcryptjs';
+import { User, UserPreferences, UserSettings } from '../../common/entities';
 import { RegisterDto, LoginDto, UpdateProfileDto, ChangePasswordDto } from './dto/auth.dto';
 
 @Injectable()
 export class AuthService {
   constructor(
-    private prisma: PrismaService,
+    @InjectRepository(User)
+    private userRepository: Repository<User>,
+    @InjectRepository(UserPreferences)
+    private userPreferencesRepository: Repository<UserPreferences>,
+    @InjectRepository(UserSettings)
+    private userSettingsRepository: Repository<UserSettings>,
     private jwtService: JwtService,
   ) {}
 
@@ -15,10 +22,8 @@ export class AuthService {
     const { email, username, password, firstName, lastName, teamAffiliation } = registerDto;
 
     // Check if user already exists
-    const existingUser = await this.prisma.user.findFirst({
-      where: {
-        OR: [{ email }, { username }],
-      },
+    const existingUser = await this.userRepository.findOne({
+      where: [{ email }, { username }],
     });
 
     if (existingUser) {
@@ -33,61 +38,57 @@ export class AuthService {
     const saltRounds = 12;
     const hashedPassword = await bcrypt.hash(password, saltRounds);
 
-    const user = await this.prisma.$transaction(async (tx) => {
-      const newUser = await tx.user.create({
-        data: {
-          email,
-          username,
-          passwordHash: hashedPassword,
-          firstName,
-          lastName,
-          teamAffiliation,
-        },
-      });
-
-      // Create default preferences
-      await tx.userPreferences.create({
-        data: {
-          userId: newUser.id,
-          theme: 'dark',
-          language: 'en',
-          notifications: {
-            email: true,
-            push: true,
-            analysisComplete: true,
-            collaborationInvite: true,
-            systemUpdates: false,
-          },
-          accessibilitySettings: {
-            highContrast: false,
-            largeText: false,
-            screenReader: false,
-          },
-        },
-      });
-
-      // Create default settings
-      await tx.userSettings.create({
-        data: {
-          userId: newUser.id,
-          privacySettings: {
-            profileVisibility: 'private',
-            analysisVisibility: 'private',
-            showEmail: false,
-          },
-          dataSharingSettings: {
-            shareAnalytics: false,
-            shareImprovements: true,
-          },
-          apiSettings: {
-            rateLimit: 1000,
-            apiKeyEnabled: false,
-          },
-        },
-      });
-
-      return newUser;
+    // Create user
+    const user = this.userRepository.create({
+      email,
+      username,
+      passwordHash: hashedPassword,
+      firstName,
+      lastName,
+      teamAffiliation,
     });
+
+    await this.userRepository.save(user);
+
+    // Create default preferences
+    const preferences = this.userPreferencesRepository.create({
+      userId: user.id,
+      theme: 'dark',
+      language: 'en',
+      notifications: {
+        email: true,
+        push: true,
+        analysisComplete: true,
+        collaborationInvite: true,
+        systemUpdates: false,
+      },
+      accessibilitySettings: {
+        highContrast: false,
+        largeText: false,
+        screenReader: false,
+      },
+    });
+
+    // Create default settings
+    const settings = this.userSettingsRepository.create({
+      userId: user.id,
+      privacySettings: {
+        profileVisibility: 'private',
+        analysisVisibility: 'private',
+        showEmail: false,
+      },
+      dataSharingSettings: {
+        shareAnalytics: false,
+        shareImprovements: true,
+      },
+      apiSettings: {
+        rateLimit: 1000,
+        apiKeyEnabled: false,
+      },
+    });
+
+    await this.userPreferencesRepository.save(preferences);
+    await this.userSettingsRepository.save(settings);
 
     // Generate tokens
     const tokens = await this.generateTokens(user);
@@ -101,7 +102,7 @@ export class AuthService {
   async login(loginDto: LoginDto) {
     const { email, password } = loginDto;
 
-    const user = await this.prisma.user.findUnique({
+    const user = await this.userRepository.findOne({
       where: { email },
     });
 
@@ -114,10 +115,8 @@ export class AuthService {
     }
 
     // Update last login
-    await this.prisma.user.update({
-      where: { id: user.id },
-      data: { updatedAt: new Date() },
-    });
+    user.updatedAt = new Date();
+    await this.userRepository.save(user);
 
     const tokens = await this.generateTokens(user);
 
@@ -135,7 +134,7 @@ export class AuthService {
         throw new UnauthorizedException('Invalid token type');
       }
 
-      const user = await this.prisma.user.findUnique({
+      const user = await this.userRepository.findOne({
         where: { id: payload.sub },
       });
 
@@ -163,13 +162,18 @@ export class AuthService {
   }
 
   async updateProfile(userId: string, updateProfileDto: UpdateProfileDto) {
-    const user = await this.prisma.user.update({
+    const user = await this.userRepository.findOne({
       where: { id: userId },
-      data: {
-        ...updateProfileDto,
-        updatedAt: new Date(),
-      },
     });
+
+    if (!user) {
+      throw new BadRequestException('User not found');
+    }
+
+    Object.assign(user, updateProfileDto);
+    user.updatedAt = new Date();
+
+    await this.userRepository.save(user);
 
     return this.sanitizeUser(user);
   }
@@ -177,7 +181,7 @@ export class AuthService {
   async changePassword(userId: string, changePasswordDto: ChangePasswordDto) {
     const { oldPassword, newPassword } = changePasswordDto;
 
-    const user = await this.prisma.user.findUnique({
+    const user = await this.userRepository.findOne({
       where: { id: userId },
     });
 
@@ -190,21 +194,16 @@ export class AuthService {
     }
 
     const saltRounds = 12;
-    const hashedPassword = await bcrypt.hash(newPassword, saltRounds);
+    user.passwordHash = await bcrypt.hash(newPassword, saltRounds);
+    user.updatedAt = new Date();
 
-    await this.prisma.user.update({
-      where: { id: userId },
-      data: {
-        passwordHash: hashedPassword,
-        updatedAt: new Date(),
-      },
-    });
+    await this.userRepository.save(user);
 
     return { message: 'Password changed successfully' };
   }
 
   async getUserById(userId: string) {
-    const user = await this.prisma.user.findUnique({
+    const user = await this.userRepository.findOne({
       where: { id: userId },
     });
 
@@ -216,7 +215,7 @@ export class AuthService {
   }
 
   async getUserPreferences(userId: string) {
-    const preferences = await this.prisma.userPreferences.findUnique({
+    const preferences = await this.userPreferencesRepository.findOne({
       where: { userId },
     });
 
@@ -228,26 +227,29 @@ export class AuthService {
   }
 
   async updateUserPreferences(userId: string, preferencesData: any) {
-    const preferences = await this.prisma.userPreferences.upsert({
+    let preferences = await this.userPreferencesRepository.findOne({
       where: { userId },
-      update: {
-        ...preferencesData,
-        updatedAt: new Date(),
-      },
-      create: {
+    });
+
+    if (!preferences) {
+      preferences = this.userPreferencesRepository.create({
         userId,
         theme: preferencesData.theme || 'dark',
         language: preferencesData.language || 'en',
         notifications: preferencesData.notifications,
         accessibilitySettings: preferencesData.accessibilitySettings,
-      },
-    });
+      });
+    } else {
+      Object.assign(preferences, preferencesData);
+      preferences.updatedAt = new Date();
+    }
 
+    await this.userPreferencesRepository.save(preferences);
     return preferences;
   }
 
   async getUserSettings(userId: string) {
-    const settings = await this.prisma.userSettings.findUnique({
+    const settings = await this.userSettingsRepository.findOne({
       where: { userId },
     });
 
@@ -259,25 +261,28 @@ export class AuthService {
   }
 
   async updateUserSettings(userId: string, settingsData: any) {
-    const settings = await this.prisma.userSettings.upsert({
+    let settings = await this.userSettingsRepository.findOne({
       where: { userId },
-      update: {
-        ...settingsData,
-        updatedAt: new Date(),
-      },
-      create: {
+    });
+
+    if (!settings) {
+      settings = this.userSettingsRepository.create({
         userId,
         privacySettings: settingsData.privacySettings,
         dataSharingSettings: settingsData.dataSharingSettings,
         apiSettings: settingsData.apiSettings,
-      },
-    });
+      });
+    } else {
+      Object.assign(settings, settingsData);
+      settings.updatedAt = new Date();
+    }
 
+    await this.userSettingsRepository.save(settings);
     return settings;
   }
 
   async authenticateUser(email: string, password: string) {
-    const user = await this.prisma.user.findUnique({
+    const user = await this.userRepository.findOne({
       where: { email },
     });
 
@@ -290,10 +295,8 @@ export class AuthService {
     }
 
     // Update last login
-    await this.prisma.user.update({
-      where: { id: user.id },
-      data: { updatedAt: new Date() },
-    });
+    user.updatedAt = new Date();
+    await this.userRepository.save(user);
 
     const tokens = await this.generateTokens(user);
 
@@ -304,7 +307,7 @@ export class AuthService {
   }
 
   async validateUser(userId: string) {
-    const user = await this.prisma.user.findFirst({
+    const user = await this.userRepository.findOne({
       where: { id: userId, isActive: true },
     });
 
@@ -315,7 +318,7 @@ export class AuthService {
     return user;
   }
 
-  private async generateTokens(user: any) {
+  private async generateTokens(user: User) {
     const payload = {
       sub: user.id,
       email: user.email,
@@ -340,7 +343,7 @@ export class AuthService {
     };
   }
 
-  private sanitizeUser(user: any) {
+  private sanitizeUser(user: User) {
     const { passwordHash, ...sanitized } = user;
     return sanitized;
   }

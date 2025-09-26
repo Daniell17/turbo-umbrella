@@ -117,7 +117,7 @@ class Analysis(Base):
     status = Column(String(20), default='pending')  # pending, processing, completed, failed
     progress = Column(Integer, default=0)  # 0-100
     results = Column(JSON)
-    analysis_metadata = Column(JSON)
+    metadata = Column(JSON)
     is_public = Column(Boolean, default=False)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

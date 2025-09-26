@@ -6,11 +6,8 @@
     "include": [
         "src",
         "api",
-        "backend",
         "main.py",
-        "quick_start.py",
-        "test_database.py",
-        "init_database.py"
+        "quick_start.py"
     ],
     "exclude": [
         "**/node_modules",

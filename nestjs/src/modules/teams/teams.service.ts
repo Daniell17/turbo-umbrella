@@ -1,10 +1,19 @@
 import { Injectable, NotFoundException, ConflictException, ForbiddenException } from '@nestjs/common';
-import { PrismaService } from '../../common/prisma/prisma.service';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { Team, Player, User } from '../../common/entities';
 import { CreateTeamDto, UpdateTeamDto } from './dto/team.dto';
 
 @Injectable()
 export class TeamsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    @InjectRepository(Team)
+    private teamRepository: Repository<Team>,
+    @InjectRepository(Player)
+    private playerRepository: Repository<Player>,
+    @InjectRepository(User)
+    private userRepository: Repository<User>,
+  ) {}
 
   async findAll(
     skip: number = 0,
@@ -13,42 +22,33 @@ export class TeamsService {
     league?: string,
     country?: string,
   ) {
-    const where: any = {
-      isActive: true,
-    };
+    const query = this.teamRepository
+      .createQueryBuilder('team')
+      .leftJoinAndSelect('team.createdByUser', 'createdByUser')
+      .where('team.isActive = :isActive', { isActive: true });
 
     if (search) {
-      where.name = {
-        contains: search,
-        mode: 'insensitive',
-      };
+      query.andWhere('team.name ILIKE :search', { search: `%${search}%` });
     }
 
     if (league) {
-      where.league = league;
+      query.andWhere('team.league = :league', { league });
     }
 
     if (country) {
-      where.country = country;
+      query.andWhere('team.country = :country', { country });
     }
 
-    const [teams, total] = await Promise.all([
-      this.prisma.team.findMany({
-        where,
-        include: {
-          createdByUser: true,
-        },
-        orderBy: { createdAt: 'desc' },
-        skip,
-        take: limit,
-      }),
-      this.prisma.team.count({ where }),
-    ]);
+    const [teams, total] = await query
+      .orderBy('team.createdAt', 'DESC')
+      .skip(skip)
+      .limit(limit)
+      .getManyAndCount();
 
     // Get player counts for each team
     const teamsWithPlayerCounts = await Promise.all(
       teams.map(async (team) => {
-        const playerCount = await this.prisma.player.count({
+        const playerCount = await this.playerRepository.count({
           where: { teamId: team.id, isActive: true },
         });
         return { ...team, playerCount };
@@ -64,19 +64,16 @@ export class TeamsService {
   }
 
   async findOne(id: string) {
-    const team = await this.prisma.team.findFirst({
+    const team = await this.teamRepository.findOne({
       where: { id, isActive: true },
-      include: {
-        createdByUser: true,
-        players: true,
-      },
+      relations: ['createdByUser', 'players'],
     });
 
     if (!team) {
       throw new NotFoundException('Team not found');
     }
 
-    const playerCount = await this.prisma.player.count({
+    const playerCount = await this.playerRepository.count({
       where: { teamId: team.id, isActive: true },
     });
 
@@ -85,7 +82,7 @@ export class TeamsService {
 
   async create(createTeamDto: CreateTeamDto, userId: string) {
     // Check if team name already exists
-    const existingTeam = await this.prisma.team.findFirst({
+    const existingTeam = await this.teamRepository.findOne({
       where: { name: createTeamDto.name, isActive: true },
     });
 
@@ -93,18 +90,16 @@ export class TeamsService {
       throw new ConflictException('Team name already exists');
     }
 
-    const team = await this.prisma.team.create({
-      data: {
-        ...createTeamDto,
-        createdBy: userId,
-      },
+    const team = this.teamRepository.create({
+      ...createTeamDto,
+      createdBy: userId,
     });
 
-    return team;
+    return await this.teamRepository.save(team);
   }
 
   async update(id: string, updateTeamDto: UpdateTeamDto, userId: string, userRole: string) {
-    const team = await this.prisma.team.findFirst({
+    const team = await this.teamRepository.findOne({
       where: { id, isActive: true },
     });
 
@@ -117,19 +112,14 @@ export class TeamsService {
       throw new ForbiddenException('Not authorized to update this team');
     }
 
-    const updatedTeam = await this.prisma.team.update({
-      where: { id },
-      data: {
-        ...updateTeamDto,
-        updatedAt: new Date(),
-      },
-    });
+    Object.assign(team, updateTeamDto);
+    team.updatedAt = new Date();
 
-    return updatedTeam;
+    return await this.teamRepository.save(team);
   }
 
   async remove(id: string, userId: string, userRole: string) {
-    const team = await this.prisma.team.findFirst({
+    const team = await this.teamRepository.findOne({
       where: { id, isActive: true },
     });
 
@@ -143,13 +133,10 @@ export class TeamsService {
     }
 
     // Soft delete
-    await this.prisma.team.update({
-      where: { id },
-      data: {
-        isActive: false,
-        updatedAt: new Date(),
-      },
-    });
+    team.isActive = false;
+    team.updatedAt = new Date();
+
+    await this.teamRepository.save(team);
 
     return { message: 'Team deleted successfully' };
   }
@@ -160,30 +147,22 @@ export class TeamsService {
     limit: number = 100,
     position?: string,
   ) {
-    const where: any = {
-      teamId,
-      isActive: true,
-      team: {
-        isActive: true,
-      },
-    };
+    const query = this.playerRepository
+      .createQueryBuilder('player')
+      .leftJoinAndSelect('player.team', 'team')
+      .where('player.teamId = :teamId', { teamId })
+      .andWhere('player.isActive = :isActive', { isActive: true })
+      .andWhere('team.isActive = :teamActive', { teamActive: true });
 
     if (position) {
-      where.position = position;
+      query.andWhere('player.position = :position', { position });
     }
 
-    const [players, total] = await Promise.all([
-      this.prisma.player.findMany({
-        where,
-        include: {
-          team: true,
-        },
-        orderBy: { jerseyNumber: 'asc' },
-        skip,
-        take: limit,
-      }),
-      this.prisma.player.count({ where }),
-    ]);
+    const [players, total] = await query
+      .orderBy('player.jerseyNumber', 'ASC')
+      .skip(skip)
+      .limit(limit)
+      .getManyAndCount();
 
     return {
       players,

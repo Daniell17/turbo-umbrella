@@ -4,14 +4,14 @@ Database connection and session management
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, Session
 from sqlalchemy.pool import QueuePool
-from backend.config.database import get_database_settings
+from backend.config.settings import get_settings
 import logging
 
 logger = logging.getLogger(__name__)
 
 class DatabaseManager:
     def __init__(self):
-        self.settings = get_database_settings()
+        self.settings = get_settings()
         self.engine = None
         self.SessionLocal = None
         self._initialize_database()
@@ -20,7 +20,11 @@ class DatabaseManager:
         """Initialize database connection and session factory"""
         try:
             # Create database URL
-            database_url = self.settings.url
+            database_url = (
+                f"postgresql://{self.settings.database_user}:{self.settings.database_password}"
+                f"@{self.settings.database_host}:{self.settings.database_port}"
+                f"/{self.settings.database_name}"
+            )
             
             # Create engine with connection pooling
             self.engine = create_engine(

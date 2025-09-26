@@ -1,132 +1,139 @@
-# 🏗️ Football Tactical Analysis System
+# 🏗️ Football Tactical Analysis System - Hybrid Architecture
 
 ## Overview
-This is a **hybrid Python/NestJS system** that provides comprehensive tactical analysis for football matches. The system combines Python for backend processing with NestJS for modern web API management.
+This is a **hybrid Python/NestJS system** that provides comprehensive AI-powered tactical analysis for football matches using computer vision and machine learning. The system combines the power of Python for ML/AI processing with NestJS for modern web API management.
 
 ## 🎯 Architecture
 ```
-Frontend → NestJS API (3000) → Python API (8000) → PostgreSQL Database
+Frontend → NestJS Gateway (3000) → Python ML API (8000) → Redis (6379)
 ```
 
-- **Python Backend**: FastAPI-based API with database integration
-- **NestJS API**: Modern API gateway with authentication and team management
-- **PostgreSQL**: Shared database for both Python and NestJS
-- **Environment Configuration**: All settings managed through environment variables
+- **Python Backend**: FastAPI-based ML/AI processing with OpenCV, YOLO, scikit-learn
+- **NestJS Gateway**: Modern API gateway with real-time WebSocket features
+- **Redis**: Caching, message queues, and session storage
+- **Shared Storage**: File uploads and analysis results
 
 ## 🚀 Features
 
-### Core Features
-- **User Authentication**: JWT-based user management
-- **Team Management**: Team creation and management
-- **Database Integration**: Shared PostgreSQL database
-- **API Documentation**: Swagger docs for both APIs
-- **Environment Configuration**: Flexible configuration management
+### Core Analysis
+- **Real-time Video Processing**: Live player and ball detection
+- **Formation Recognition**: Automatic tactical formation detection
+- **Tactical Events**: Goal attempts, passes, defensive actions
+- **Performance Metrics**: Advanced analytics and insights
 
-### Technical Features
-- **Prisma ORM**: Modern database access for NestJS
-- **SQLAlchemy**: Database ORM for Python
-- **Docker Support**: Containerized deployment
-- **Health Checks**: System monitoring endpoints
+### Advanced Features
+- **Tactical DNA**: Team analysis and evolution tracking
+- **Simulation Engine**: What-if scenario analysis
+- **Real-time Updates**: WebSocket-based live progress
+- **Authentication**: JWT-based user management
+- **Modern API**: Swagger docs, validation, rate limiting
 
 ## 🛠️ Quick Start
 
 ### Prerequisites
 - Python 3.8+
 - Node.js 18+
-- PostgreSQL database
+- Redis server
 
-### Setup
+### One-Command Setup
 ```bash
-# 1. Clone the repository
+# Clone and start the hybrid system
 git clone <repository-url>
 cd turbo-umbrella
+./start-hybrid.sh
+```
 
-# 2. Set up environment variables
-cp env.example .env
-cp nestjs/env.example nestjs/.env
-# Edit .env files with your database credentials
+### Manual Setup
+```bash
+# 1. Start Redis
+redis-server
 
-# 3. Install Python dependencies
+# 2. Start Python API
+python -m venv venv
+source venv/bin/activate
 pip install -r requirements.txt
+uvicorn api.main:app --reload --port 8000
 
-# 4. Initialize database
-python init_database.py
-
-# 5. Start Python API
-python -m uvicorn backend.api.main:app --reload --port 8000
-
-# 6. Start NestJS API (in another terminal)
+# 3. Start NestJS Gateway
 cd nestjs
-npm install
-npm run start:dev
+yarn install
+yarn start:dev
 ```
 
 ## 🌐 Access URLs
 
-- **NestJS API**: http://localhost:3000
-- **NestJS API Docs**: http://localhost:3000/api/docs
-- **Python API**: http://localhost:8000
+- **NestJS API Gateway**: http://localhost:3000
+- **API Documentation**: http://localhost:3000/api/docs
+- **Python ML API**: http://localhost:8000
 - **Python API Docs**: http://localhost:8000/docs
 - **Health Check**: http://localhost:3000/health
 
+## 🔐 Default Credentials
+- **Email**: admin@football-analysis.com
+- **Password**: admin123
+
 ## 📡 API Examples
 
-### Health Check
+### Upload Video for Analysis
 ```bash
-curl http://localhost:8000/health
-curl http://localhost:3000/health
+curl -X POST "http://localhost:3000/api/v1/analysis/upload" \
+  -H "Authorization: Bearer YOUR_JWT_TOKEN" \
+  -F "video=@match.mp4"
 ```
 
-### Database Test
+### Get Analysis Results
 ```bash
-python test_database.py
+curl "http://localhost:3000/api/v1/analysis/ANALYSIS_ID/results" \
+  -H "Authorization: Bearer YOUR_JWT_TOKEN"
+```
+
+### WebSocket Connection
+```javascript
+const socket = io('http://localhost:3000/analysis');
+socket.emit('join-analysis', { analysisId: 'your-analysis-id' });
+socket.on('analysis-progress', (data) => {
+  console.log(`Progress: ${data.progress}%`);
+});
 ```
 
 ## 📁 Project Structure
 
 ```
 turbo-umbrella/
-├── backend/                # Python FastAPI Backend
-│   ├── api/               # API routes and models
-│   ├── config/            # Configuration management
-│   ├── database/          # Database models and connection
-│   └── core/              # Core business logic
-├── nestjs/                # NestJS API Gateway
-│   ├── src/               # Source code
-│   │   ├── modules/       # Feature modules
-│   │   ├── common/        # Shared utilities
-│   │   └── config/        # Configuration
-│   └── prisma/            # Database schema
-├── docs/                  # Documentation
-├── .env                   # Environment variables
-├── docker-compose.yml     # Docker configuration
-└── requirements.txt       # Python dependencies
+├── api/                    # Python FastAPI Backend
+├── src/                    # Python ML/AI Modules
+├── nestjs/                 # NestJS API Gateway
+├── uploads/                # Shared File Storage
+├── results/                # Analysis Results
+├── start-hybrid.sh         # Startup Script
+└── HYBRID_ARCHITECTURE.md  # Detailed Architecture Guide
 ```
 
 ## 🔧 Development
 
 ### Adding New Features
 
-1. **Python Backend**: Add API endpoints in `backend/api/` and models in `backend/database/`
-2. **NestJS API**: Create modules in `nestjs/src/modules/`
-3. **Database**: Update Prisma schema and SQLAlchemy models
+1. **Python Backend**: Add ML/AI logic in `src/` and API endpoints in `api/`
+2. **NestJS Gateway**: Create modules in `nestjs/src/modules/`
+3. **Frontend**: Use NestJS endpoints for all API communication
 
 ### Testing
 ```bash
 # Test Python API
 curl http://localhost:8000/health
 
-# Test NestJS API
+# Test NestJS Gateway
 curl http://localhost:3000/health
 
-# Test database connection
-python test_database.py
+# Test WebSocket
+# Use WebSocket client to connect to ws://localhost:3000/analysis
 ```
 
 ## 🚀 Deployment
 
 ### Docker Compose
 ```bash
+cd nestjs
 docker-compose up -d
 ```
 
@@ -136,10 +143,35 @@ docker-compose up -d
 - Use process managers (PM2, systemd)
 - Set up monitoring and logging
 
+## 📊 System Benefits
+
+### ✅ Why Hybrid Architecture?
+- **Best Performance**: Python for ML, Node.js for web APIs
+- **Real-time Features**: WebSocket support for live updates
+- **Modern Development**: TypeScript, validation, documentation
+- **Scalability**: Independent service scaling
+- **Developer Experience**: Familiar tools for each layer
+
+### 🎯 Use Cases
+- **Football Clubs**: Tactical analysis and player development
+- **Coaches**: Match preparation and strategy planning
+- **Analysts**: Data-driven insights and reporting
+- **Media**: Match analysis and commentary
+- **Academies**: Training and development programs
+
+## 🔮 Roadmap
+
+- [ ] **Phase 1**: ✅ Hybrid architecture implementation
+- [ ] **Phase 2**: Database integration (PostgreSQL)
+- [ ] **Phase 3**: Advanced caching and message queues
+- [ ] **Phase 4**: Microservices orchestration
+- [ ] **Phase 5**: AI model improvements and new features
+
 ## 📚 Documentation
 
-- **[Database Setup](DATABASE.md)**: Database configuration guide
-- **[Backend Architecture](BACKEND_ARCHITECTURE.md)**: Technical architecture documentation
+- **[Hybrid Architecture Guide](HYBRID_ARCHITECTURE.md)**: Detailed technical documentation
+- **[NestJS Gateway Docs](nestjs/README.md)**: API gateway documentation
+- **[Tactical DNA Guide](docs/TACTICAL_DNA_FRONTEND_README.md)**: Frontend implementation guide
 
 ## 🤝 Contributing
 
