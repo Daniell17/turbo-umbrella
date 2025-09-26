@@ -11,7 +11,12 @@ export const configuration = () => ({
 
   // Database configuration
   database: {
-    url: process.env.DATABASE_URL || 'postgresql://username:password@localhost:5432/football_analysis',
+    host: process.env.DATABASE_HOST,
+    port: parseInt(process.env.DATABASE_PORT, 10) || 5432,
+    username: process.env.DATABASE_USER,
+    password: process.env.DATABASE_PASSWORD,
+    name: process.env.DATABASE_NAME,
+    url: process.env.DATABASE_URL,
   },
 
   // Redis configuration
@@ -24,7 +29,7 @@ export const configuration = () => ({
 
   // JWT configuration
   jwt: {
-    secret: process.env.JWT_SECRET || 'your-super-secret-jwt-key-change-this-in-production',
+    secret: process.env.JWT_SECRET,
     expiresIn: process.env.JWT_EXPIRES_IN || '24h',
   },
 
