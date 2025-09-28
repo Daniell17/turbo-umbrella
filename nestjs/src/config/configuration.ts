@@ -63,4 +63,11 @@ export const configuration = () => ({
   logging: {
     level: process.env.LOG_LEVEL || 'debug',
   },
+
+  // API Football configuration
+  apiFootball: {
+    baseUrl: process.env.API_FOOTBALL_BASE_URL || 'https://v3.football.api-sports.io',
+    apiKey: process.env.API_FOOTBALL_KEY || 'c7d9acb527116fcb3b523876252f490a',
+    timeout: parseInt(process.env.API_FOOTBALL_TIMEOUT, 10) || 10000,
+  },
 });
