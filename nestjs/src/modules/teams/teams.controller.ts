@@ -20,13 +20,11 @@ import { JwtAuthGuard } from '../auth/guards/auth.guards';
 
 @ApiTags('Teams')
 @Controller('teams')
-@UseGuards(JwtAuthGuard)
-@ApiBearerAuth()
 export class TeamsController {
   constructor(private readonly teamsService: TeamsService) {}
 
   @Get()
-  @ApiOperation({ summary: 'List teams with filtering and pagination' })
+  @ApiOperation({ summary: 'List teams with filtering and pagination (Public)' })
   @ApiQuery({ name: 'skip', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
   @ApiQuery({ name: 'search', required: false, type: String })
@@ -44,16 +42,19 @@ export class TeamsController {
   }
 
   @Post()
-  @ApiOperation({ summary: 'Create a new team' })
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Create a new team (Auth Required)' })
   @ApiResponse({ status: 201, description: 'Team created successfully' })
   @ApiResponse({ status: 400, description: 'Bad request' })
+  @ApiResponse({ status: 401, description: 'Unauthorized' })
   @ApiResponse({ status: 409, description: 'Team name already exists' })
   async create(@Body() createTeamDto: CreateTeamDto, @Request() req) {
     return await this.teamsService.create(createTeamDto, req.user.id);
   }
 
   @Get(':id')
-  @ApiOperation({ summary: 'Get team details' })
+  @ApiOperation({ summary: 'Get team details (Public)' })
   @ApiResponse({ status: 200, description: 'Team retrieved successfully' })
   @ApiResponse({ status: 404, description: 'Team not found' })
   async findOne(@Param('id', ParseUUIDPipe) id: string) {
@@ -61,8 +62,11 @@ export class TeamsController {
   }
 
   @Put(':id')
-  @ApiOperation({ summary: 'Update team' })
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Update team (Auth Required)' })
   @ApiResponse({ status: 200, description: 'Team updated successfully' })
+  @ApiResponse({ status: 401, description: 'Unauthorized' })
   @ApiResponse({ status: 404, description: 'Team not found' })
   @ApiResponse({ status: 403, description: 'Not authorized to update this team' })
   async update(
@@ -74,9 +78,12 @@ export class TeamsController {
   }
 
   @Delete(':id')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Delete team (soft delete)' })
+  @ApiOperation({ summary: 'Delete team - soft delete (Auth Required)' })
   @ApiResponse({ status: 204, description: 'Team deleted successfully' })
+  @ApiResponse({ status: 401, description: 'Unauthorized' })
   @ApiResponse({ status: 404, description: 'Team not found' })
   @ApiResponse({ status: 403, description: 'Not authorized to delete this team' })
   async remove(@Param('id', ParseUUIDPipe) id: string, @Request() req) {
@@ -84,7 +91,7 @@ export class TeamsController {
   }
 
   @Get(':id/players')
-  @ApiOperation({ summary: 'Get team players' })
+  @ApiOperation({ summary: 'Get team players (Public)' })
   @ApiQuery({ name: 'skip', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
   @ApiQuery({ name: 'position', required: false, type: String })

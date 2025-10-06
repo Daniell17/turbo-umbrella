@@ -11,13 +11,11 @@ import { SearchService } from './search.service';
 
 @ApiTags('Search')
 @Controller('search')
-@UseGuards(JwtAuthGuard)
-@ApiBearerAuth()
 export class SearchController {
   constructor(private readonly searchService: SearchService) {}
 
   @Get('teams')
-  @ApiOperation({ summary: 'Search teams with pagination' })
+  @ApiOperation({ summary: 'Search teams with pagination (Public)' })
   @ApiQuery({ name: 'limit', required: false, type: Number, description: 'Number of results to return' })
   @ApiQuery({ name: 'skip', required: false, type: Number, description: 'Number of results to skip' })
   @ApiQuery({ name: 'search', required: false, type: String, description: 'Search term for team name' })
@@ -35,7 +33,7 @@ export class SearchController {
   }
 
   @Get('players')
-  @ApiOperation({ summary: 'Search players with pagination' })
+  @ApiOperation({ summary: 'Search players with pagination (Public)' })
   @ApiQuery({ name: 'limit', required: false, type: Number, description: 'Number of results to return' })
   @ApiQuery({ name: 'skip', required: false, type: Number, description: 'Number of results to skip' })
   @ApiQuery({ name: 'search', required: false, type: String, description: 'Search term for player name' })
@@ -53,7 +51,7 @@ export class SearchController {
   }
 
   @Get('insights')
-  @ApiOperation({ summary: 'Search tactical insights with pagination' })
+  @ApiOperation({ summary: 'Search tactical insights with pagination (Public)' })
   @ApiQuery({ name: 'limit', required: false, type: Number, description: 'Number of results to return' })
   @ApiQuery({ name: 'skip', required: false, type: Number, description: 'Number of results to skip' })
   @ApiQuery({ name: 'search', required: false, type: String, description: 'Search term for insight title or description' })
@@ -71,7 +69,7 @@ export class SearchController {
   }
 
   @Get('analyses')
-  @ApiOperation({ summary: 'Search analyses with pagination' })
+  @ApiOperation({ summary: 'Search analyses with pagination (Public)' })
   @ApiQuery({ name: 'limit', required: false, type: Number, description: 'Number of results to return' })
   @ApiQuery({ name: 'skip', required: false, type: Number, description: 'Number of results to skip' })
   @ApiQuery({ name: 'search', required: false, type: String, description: 'Search term for analysis title or description' })

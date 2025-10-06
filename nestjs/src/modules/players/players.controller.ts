@@ -12,13 +12,11 @@ import { PlayersService } from './players.service';
 
 @ApiTags('Players')
 @Controller('players')
-@UseGuards(JwtAuthGuard)
-@ApiBearerAuth()
 export class PlayersController {
   constructor(private readonly playersService: PlayersService) {}
 
   @Get()
-  @ApiOperation({ summary: 'List players with filtering and pagination' })
+  @ApiOperation({ summary: 'List players with filtering and pagination (Public)' })
   @ApiQuery({ name: 'skip', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
   @ApiQuery({ name: 'search', required: false, type: String })
@@ -36,7 +34,7 @@ export class PlayersController {
   }
 
   @Get(':id')
-  @ApiOperation({ summary: 'Get player details' })
+  @ApiOperation({ summary: 'Get player details (Public)' })
   @ApiResponse({ status: 200, description: 'Player retrieved successfully' })
   @ApiResponse({ status: 404, description: 'Player not found' })
   async findOne(@Param('id', ParseUUIDPipe) id: string) {
