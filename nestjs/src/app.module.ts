@@ -8,6 +8,8 @@ import { AppService } from './app.service';
 import { AuthModule } from './modules/auth/auth.module';
 import { TeamsModule } from './modules/teams/teams.module';
 import { FootballModule } from './modules/football/football.module';
+import { SearchModule } from './modules/search/search.module';
+import { PlayersModule } from './modules/players/players.module';
 import { PrismaModule } from './common/prisma/prisma.module';
 import { configuration } from './config/configuration';
 
@@ -60,6 +62,8 @@ import { configuration } from './config/configuration';
     AuthModule,
     TeamsModule,
     FootballModule,
+    SearchModule,
+    PlayersModule,
   ],
   controllers: [AppController],
   providers: [AppService],

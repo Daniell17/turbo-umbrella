@@ -39,8 +39,8 @@ export class TeamsService {
           createdByUser: true,
         },
         orderBy: { createdAt: 'desc' },
-        skip,
-        take: limit,
+        skip: skip || 0,
+        take: limit || 100,
       }),
       this.prisma.team.count({ where }),
     ]);
