@@ -1,7 +1,7 @@
 fastapi>=0.104.1
 uvicorn[standard]>=0.24.0
 pydantic>=2.5.0
-# opencv-python-headless==4.8.1.78  # Temporarily disabled for deployment
+opencv-python-headless>=4.12.0.88
 ultralytics>=8.0.196
 numpy>=1.24.3
 pandas>=2.0.3
@@ -12,6 +12,9 @@ python-multipart>=0.0.6
 aiofiles>=23.2.1
 python-jose[cryptography]>=3.3.0
 passlib[bcrypt]>=1.7.4
+
+# Environment and configuration
+python-dotenv>=1.0.0
 
 # Database dependencies
 sqlalchemy>=2.0.23
