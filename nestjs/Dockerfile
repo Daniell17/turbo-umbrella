@@ -7,8 +7,8 @@ WORKDIR /app
 COPY package*.json ./
 COPY prisma ./prisma/
 
-# Install dependencies
-RUN npm ci
+# Install all dependencies (including dev dependencies for build)
+RUN npm install
 
 # Copy source code
 COPY . .
@@ -28,8 +28,8 @@ WORKDIR /app
 COPY package*.json ./
 COPY prisma ./prisma/
 
-# Install production dependencies only
-RUN npm ci --omit=dev
+# Install only production dependencies
+RUN npm install --omit=dev
 
 # Copy built application from builder
 COPY --from=builder /app/dist ./dist
@@ -40,4 +40,3 @@ EXPOSE 3000
 
 # Run migrations and start application
 CMD ["sh", "-c", "npx prisma migrate deploy && npm run start:prod"]
-
