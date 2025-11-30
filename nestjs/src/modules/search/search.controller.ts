@@ -85,4 +85,54 @@ export class SearchController {
   ) {
     return await this.searchService.searchAnalyses(skip, limit, search, status, teamId);
   }
+
+  @Get('suggestions')
+  @ApiOperation({ summary: 'Get search suggestions/autocomplete (Public)' })
+  @ApiQuery({ name: 'q', required: true, type: String, description: 'Search query' })
+  @ApiQuery({ name: 'type', required: false, enum: ['teams', 'players', 'analyses'], description: 'Type of suggestions' })
+  @ApiResponse({ status: 200, description: 'Search suggestions retrieved successfully' })
+  async getSearchSuggestions(
+    @Query('q') query: string,
+    @Query('type') type?: 'teams' | 'players' | 'analyses',
+  ) {
+    return await this.searchService.getSearchSuggestions(query, type);
+  }
+
+  @Get('popular')
+  @ApiOperation({ summary: 'Get popular searches (Public)' })
+  @ApiQuery({ name: 'limit', required: false, type: Number, description: 'Number of popular searches to return' })
+  @ApiResponse({ status: 200, description: 'Popular searches retrieved successfully' })
+  async getPopularSearches(@Query('limit') limit: number = 10) {
+    return await this.searchService.getPopularSearches(limit);
+  }
+
+  @Get('teams/advanced')
+  @ApiOperation({ summary: 'Advanced team search with date ranges and fuzzy matching (Public)' })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  @ApiQuery({ name: 'skip', required: false, type: Number })
+  @ApiQuery({ name: 'search', required: false, type: String })
+  @ApiQuery({ name: 'league', required: false, type: String })
+  @ApiQuery({ name: 'country', required: false, type: String })
+  @ApiQuery({ name: 'dateFrom', required: false, type: String })
+  @ApiQuery({ name: 'dateTo', required: false, type: String })
+  @ApiResponse({ status: 200, description: 'Teams retrieved successfully' })
+  async searchTeamsAdvanced(
+    @Query('limit') limit: number = 10,
+    @Query('skip') skip: number = 0,
+    @Query('search') search?: string,
+    @Query('league') league?: string,
+    @Query('country') country?: string,
+    @Query('dateFrom') dateFrom?: string,
+    @Query('dateTo') dateTo?: string,
+  ) {
+    return await this.searchService.searchTeamsAdvanced(
+      skip,
+      limit,
+      search,
+      league,
+      country,
+      dateFrom,
+      dateTo,
+    );
+  }
 }

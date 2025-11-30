@@ -105,4 +105,62 @@ export class TeamsController {
   ) {
     return await this.teamsService.getTeamPlayers(id, skip, limit, position);
   }
+
+  @Get(':id/statistics')
+  @ApiOperation({ summary: 'Get team statistics (Public)' })
+  @ApiResponse({ status: 200, description: 'Team statistics retrieved successfully' })
+  @ApiResponse({ status: 404, description: 'Team not found' })
+  async getTeamStatistics(@Param('id', ParseUUIDPipe) id: string) {
+    return {
+      data: await this.teamsService.getTeamStatistics(id),
+    };
+  }
+
+  @Get(':id/performance-metrics')
+  @ApiOperation({ summary: 'Get team performance metrics (Public)' })
+  @ApiResponse({ status: 200, description: 'Performance metrics retrieved successfully' })
+  @ApiResponse({ status: 404, description: 'Team not found' })
+  async getTeamPerformanceMetrics(@Param('id', ParseUUIDPipe) id: string) {
+    return {
+      data: await this.teamsService.getTeamPerformanceMetrics(id),
+    };
+  }
+
+  @Get(':id/analytics')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Get team analytics dashboard (Auth Required)' })
+  @ApiResponse({ status: 200, description: 'Analytics dashboard retrieved successfully' })
+  @ApiResponse({ status: 404, description: 'Team not found' })
+  async getAnalyticsDashboard(@Param('id', ParseUUIDPipe) id: string) {
+    return {
+      data: await this.teamsService.getAnalyticsDashboard(id),
+    };
+  }
+
+  @Post(':id/sync')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Sync team with Football API (Auth Required)' })
+  @ApiResponse({ status: 200, description: 'Team synced successfully' })
+  @ApiResponse({ status: 404, description: 'Team not found' })
+  async syncWithFootballAPI(@Param('id', ParseUUIDPipe) id: string) {
+    return {
+      message: 'Team synced successfully',
+      data: await this.teamsService.syncWithFootballAPI(id),
+    };
+  }
+
+  @Post('compare')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Compare multiple teams (Auth Required)' })
+  @ApiResponse({ status: 200, description: 'Teams compared successfully' })
+  @ApiResponse({ status: 400, description: 'At least 2 teams required' })
+  async compareTeams(@Body() body: { teamIds: string[] }) {
+    return {
+      data: await this.teamsService.compareTeams(body.teamIds),
+    };
+  }
 }

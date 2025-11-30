@@ -1,23 +1,30 @@
 import { Controller, Get } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
-import { AppService } from './app.service';
+import { PrismaService } from './common/prisma/prisma.service';
 
 @ApiTags('Health')
 @Controller()
 export class AppController {
-  constructor(private readonly appService: AppService) {}
-
-  @Get()
-  @ApiOperation({ summary: 'Get application health status' })
-  @ApiResponse({ status: 200, description: 'Application is healthy' })
-  getHealth() {
-    return this.appService.getHealth();
-  }
+  constructor(private prisma: PrismaService) {}
 
   @Get('health')
-  @ApiOperation({ summary: 'Get detailed health status' })
-  @ApiResponse({ status: 200, description: 'Detailed health information' })
-  getDetailedHealth() {
-    return this.appService.getDetailedHealth();
+  @ApiOperation({ summary: 'Health check endpoint' })
+  @ApiResponse({ status: 200, description: 'Service is healthy' })
+  async healthCheck() {
+    try {
+      await this.prisma.$queryRaw`SELECT 1`;
+      return {
+        status: 'ok',
+        timestamp: new Date().toISOString(),
+        database: 'connected',
+      };
+    } catch (error) {
+      return {
+        status: 'error',
+        timestamp: new Date().toISOString(),
+        database: 'disconnected',
+        error: error.message,
+      };
+    }
   }
 }

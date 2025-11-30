@@ -29,7 +29,7 @@ export const configuration = () => ({
 
   // JWT configuration
   jwt: {
-    secret: process.env.JWT_SECRET,
+    secret: process.env.JWT_SECRET || 'your-secret-key-change-in-production',
     expiresIn: process.env.JWT_EXPIRES_IN || '24h',
   },
 
@@ -67,7 +67,8 @@ export const configuration = () => ({
 
   // API Football configuration
   apiFootball: {
-    baseUrl: process.env.API_FOOTBALL_BASE_URL || 'https://v3.football.api-sports.io',
+    baseUrl:
+      process.env.API_FOOTBALL_BASE_URL || 'https://v3.football.api-sports.io',
     apiKey: process.env.API_FOOTBALL_KEY || 'c7d9acb527116fcb3b523876252f490a',
     timeout: parseInt(process.env.API_FOOTBALL_TIMEOUT, 10) || 10000,
   },

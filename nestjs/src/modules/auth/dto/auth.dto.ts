@@ -153,3 +153,46 @@ export class AuthResponseDto {
     fullName: string;
   };
 }
+
+export class RequestPasswordResetDto {
+  @ApiProperty({
+    description: 'User email address',
+    example: 'user@example.com',
+  })
+  @IsEmail()
+  email: string;
+}
+
+export class ResetPasswordDto {
+  @ApiProperty({
+    description: 'Password reset token',
+  })
+  @IsString()
+  token: string;
+
+  @ApiProperty({
+    description: 'New password',
+    example: 'newpassword123',
+    minLength: 8,
+  })
+  @IsString()
+  @MinLength(8)
+  newPassword: string;
+}
+
+export class VerifyEmailDto {
+  @ApiProperty({
+    description: 'Email verification token',
+  })
+  @IsString()
+  token: string;
+}
+
+export class ResendVerificationDto {
+  @ApiProperty({
+    description: 'User email address',
+    example: 'user@example.com',
+  })
+  @IsEmail()
+  email: string;
+}

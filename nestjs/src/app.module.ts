@@ -10,6 +10,13 @@ import { TeamsModule } from './modules/teams/teams.module';
 import { FootballModule } from './modules/football/football.module';
 import { SearchModule } from './modules/search/search.module';
 import { PlayersModule } from './modules/players/players.module';
+import { AnalysisModule } from './modules/analysis/analysis.module';
+import { NotificationsModule } from './modules/notifications/notifications.module';
+import { ExportModule } from './modules/export/export.module';
+import { FiltersModule } from './modules/filters/filters.module';
+import { CollaborationModule } from './modules/collaboration/collaboration.module';
+import { AnalyticsModule } from './modules/analytics/analytics.module';
+import { PredictionsModule } from './modules/predictions/predictions.module';
 import { PrismaModule } from './common/prisma/prisma.module';
 import { configuration } from './config/configuration';
 
@@ -35,25 +42,47 @@ import { configuration } from './config/configuration';
     // Caching (optional - falls back to in-memory if Redis unavailable)
     CacheModule.registerAsync({
       isGlobal: true,
-      useFactory: async () => {
+      imports: [ConfigModule],
+      inject: [ConfigService],
+      useFactory: async (configService: ConfigService) => {
+        const redisHost =
+          configService.get<string>('redis.host') ||
+          process.env.REDIS_HOST ||
+          'localhost';
+        const redisPort =
+          configService.get<number>('redis.port') ||
+          parseInt(process.env.REDIS_PORT || '6379');
+        const redisPassword =
+          configService.get<string>('redis.password') ||
+          process.env.REDIS_PASSWORD;
+        const redisDb =
+          configService.get<number>('redis.db') ||
+          parseInt(process.env.REDIS_DB || '0');
+
+        // Try Redis first, fallback to in-memory
         try {
           const store = await redisStore({
             socket: {
-              host: process.env.REDIS_HOST || 'localhost',
-              port: parseInt(process.env.REDIS_PORT || '6379'),
+              host: redisHost,
+              port: redisPort,
             },
-            password: process.env.REDIS_PASSWORD || undefined,
-            database: parseInt(process.env.REDIS_DB || '0'),
+            password: redisPassword || undefined,
+            database: redisDb,
           });
 
+          console.log('Redis cache connected successfully');
           return {
             store: store as any,
-            ttl: 300,
+            ttl: 300000, // 5 minutes in milliseconds
           };
         } catch (error) {
-          console.warn('Redis connection failed, falling back to in-memory cache:', error.message);
+          console.warn(
+            'Redis connection failed, using in-memory cache:',
+            error instanceof Error ? error.message : 'Unknown error',
+          );
+          // Return in-memory cache configuration (default behavior)
           return {
-            ttl: 300,
+            ttl: 300000, // 5 minutes in milliseconds
           };
         }
       },
@@ -64,6 +93,13 @@ import { configuration } from './config/configuration';
     FootballModule,
     SearchModule,
     PlayersModule,
+    AnalysisModule,
+    NotificationsModule,
+    ExportModule,
+    FiltersModule,
+    CollaborationModule,
+    AnalyticsModule,
+    PredictionsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

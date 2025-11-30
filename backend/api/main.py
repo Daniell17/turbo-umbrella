@@ -1,13 +1,24 @@
 import uuid
-import json
 from pathlib import Path
 from typing import Dict, List, Optional
 from fastapi import FastAPI, UploadFile, File, HTTPException, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 import logging
+from backend.api.middleware import LoggingMiddleware, SecurityMiddleware
+from backend.api.exceptions import (
+    AnalysisNotFoundError,
+    VideoProcessingError
+)
+from backend.api.validators import validate_video_file
+from backend.config.settings import CORS_ORIGINS
 
-logging.basicConfig(level=logging.INFO)
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
 logger = logging.getLogger(__name__)
 
 # import cv2, handle if it fails
@@ -28,8 +39,13 @@ from backend.api.models import (
 app = FastAPI(
     title="Football Tactical Analysis API",
     description="API for analyzing football match videos with tactical insights",
-    version="1.0.0"
+    version="1.0.0",
+    docs_url="/docs",
+    redoc_url="/redoc"
 )
+
+app.add_middleware(LoggingMiddleware)
+app.add_middleware(SecurityMiddleware)
 
 # Database initialization
 @app.on_event("startup")
@@ -46,11 +62,38 @@ async def startup_event():
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000", "http://localhost:3002", "http://127.0.0.1:3002"],
+    allow_origins=CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(request, exc):
+    """Handle HTTP exceptions"""
+    logger.error(f"HTTP Exception: {exc.status_code} - {exc.detail}")
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": exc.detail, "status_code": exc.status_code}
+    )
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request, exc):
+    """Handle validation errors"""
+    logger.error(f"Validation Error: {exc.errors()}")
+    return JSONResponse(
+        status_code=422,
+        content={"detail": exc.errors(), "status_code": 422}
+    )
+
+@app.exception_handler(Exception)
+async def general_exception_handler(request, exc):
+    """Handle general exceptions"""
+    logger.error(f"Unhandled Exception: {str(exc)}", exc_info=True)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error", "status_code": 500}
+    )
 
 # Storage for analysis results
 UPLOAD_DIR = Path("uploads")
@@ -61,25 +104,11 @@ RESULTS_DIR.mkdir(exist_ok=True)
 # In-memory storage for analysis status and results
 analysis_storage: Dict[str, Dict] = {}
 
+from backend.api.utils import load_analysis_results, get_all_analysis_ids, save_analysis_results
+
 def load_saved_analysis(analysis_id: str) -> Optional[Dict]:
     """Load saved analysis from disk"""
-    results_file = RESULTS_DIR / f"{analysis_id}.json"
-    if results_file.exists():
-        try:
-            with open(results_file, 'r') as f:
-                data = json.load(f)
-                return data
-        except Exception as e:
-            print(f"Error loading saved analysis {analysis_id}: {e}")
-    return None
-
-def get_all_analysis_ids() -> List[str]:
-    """Get all available analysis IDs from saved files"""
-    analysis_ids = []
-    for file_path in RESULTS_DIR.glob("*.json"):
-        analysis_id = file_path.stem
-        analysis_ids.append(analysis_id)
-    return analysis_ids
+    return load_analysis_results(analysis_id)
 
 class AnalysisProcessor:
     def __init__(self):
@@ -122,20 +151,26 @@ class AnalysisProcessor:
             self.tactical_analyzer = None
 
     async def process_video(self, analysis_id: str, video_path: str):
-        """Process video and store results"""
+        """Process video and store results with enhanced error handling"""
         try:
-            # Starting analysis
+            if analysis_id not in analysis_storage:
+                logger.error(f"Analysis ID {analysis_id} not found in storage")
+                return
+            
             analysis_storage[analysis_id]["status"] = "processing"
             analysis_storage[analysis_id]["progress"] = 0
             
             if not CV2_AVAILABLE or cv2 is None:
-                # OpenCV not available - generating mock analysis
+                logger.warning("OpenCV not available - using mock processing")
                 await self._mock_video_processing(analysis_id, video_path)
                 return
             
+            if not Path(video_path).exists():
+                raise VideoProcessingError(f"Video file not found: {video_path}")
+            
             cap = cv2.VideoCapture(video_path)
             if not cap.isOpened():
-                raise Exception("Could not open video file")
+                raise VideoProcessingError(f"Could not open video file: {video_path}")
             
             total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
             analysis_storage[analysis_id]["total_frames"] = total_frames
@@ -232,43 +267,34 @@ class AnalysisProcessor:
                 print(f"Error generating summary: {e}")
                 analysis_storage[analysis_id]["summary"] = {}
             
-            results_file = RESULTS_DIR / f"{analysis_id}.json"
-            
-            advanced_analysis_data = {}
-            if results:
-                recent_results = results[-5:]
-                
-                for result in recent_results:
-                    if hasattr(result, 'dict'):
-                        result_dict = result.dict()
-                    else:
-                        result_dict = result
-                    
-                    if 'advanced_analysis' in str(result_dict):
-                        advanced_analysis_data = getattr(result, 'advanced_analysis', {})
-                        break
+            metadata = {
+                "total_frames": total_frames,
+                "processed_frames": frame_count,
+                "filename": analysis_storage[analysis_id]["filename"]
+            }
             
             try:
-                with open(results_file, 'w') as f:
-                    json.dump({
-                        "analysis_id": analysis_id,
-                        "results": [r.dict() if hasattr(r, 'dict') else r for r in results],
-                        "summary": analysis_storage[analysis_id]["summary"],
-                        "advanced_analysis": advanced_analysis_data,
-                        "metadata": {
-                            "total_frames": total_frames,
-                            "processed_frames": frame_count,
-                            "filename": analysis_storage[analysis_id]["filename"]
-                        }
-                    }, f, indent=2)
-                # Results saved successfully
+                save_analysis_results(
+                    analysis_id,
+                    results,
+                    analysis_storage[analysis_id]["summary"],
+                    metadata
+                )
+                logger.info(f"Analysis results saved for {analysis_id}")
             except Exception as e:
-                print(f"Error saving results: {e}")
+                logger.error(f"Error saving results for {analysis_id}: {e}")
                 
+        except VideoProcessingError as e:
+            logger.error(f"Video processing error for {analysis_id}: {e}")
+            if analysis_id in analysis_storage:
+                analysis_storage[analysis_id]["status"] = "failed"
+                analysis_storage[analysis_id]["error"] = str(e)
         except Exception as e:
-            print(f"Critical error in video processing: {e}")
-            analysis_storage[analysis_id]["status"] = "failed"
-            analysis_storage[analysis_id]["error"] = str(e)
+            logger.error(f"Critical error in video processing for {analysis_id}: {e}", exc_info=True)
+            if analysis_id in analysis_storage:
+                analysis_storage[analysis_id]["status"] = "failed"
+                analysis_storage[analysis_id]["error"] = str(e)
+                analysis_storage[analysis_id]["progress"] = 0
     
     def _convert_to_api_model(self, analysis: dict) -> AnalysisResult:
         """Convert internal analysis format to API model"""
@@ -345,41 +371,39 @@ class AnalysisProcessor:
         }
         
         # Save empty results
-        results_file = RESULTS_DIR / f"{analysis_id}.json"
-        with open(results_file, 'w') as f:
-            json.dump({
-                "analysis_id": analysis_id,
-                "results": [],
-                "summary": analysis_storage[analysis_id]["summary"],
-                "metadata": {
-                    "total_frames": 0,
-                    "processed_frames": 0,
-                    "filename": analysis_storage[analysis_id]["filename"],
-                    "mock_analysis": True
-                }
-            }, f, indent=2)
+        metadata = {
+            "total_frames": 0,
+            "processed_frames": 0,
+            "filename": analysis_storage[analysis_id]["filename"],
+            "mock_analysis": True
+        }
         
-        # Mock analysis completed
+        try:
+            save_analysis_results(
+                analysis_id,
+                [],
+                analysis_storage[analysis_id]["summary"],
+                metadata
+            )
+            logger.info(f"Mock analysis results saved for {analysis_id}")
+        except Exception as e:
+            logger.error(f"Error saving mock results for {analysis_id}: {e}")
 
 # Initialize processor
 processor = AnalysisProcessor()
 
-@app.post("/analyze-video", response_model=VideoUploadResponse)
-async def upload_and_analyze_video(
+@app.post("/analyze", response_model=VideoUploadResponse)
+async def analyze_video(
     background_tasks: BackgroundTasks,
-    video: UploadFile = File(...)
+    video: UploadFile = File(...),
+    analysis_id: Optional[str] = None
 ):
-    """Upload video and start analysis"""
-    # Received video file
+    """Upload video and start analysis - Enhanced endpoint matching NestJS expectations"""
+    validate_video_file(video.filename, video.size)
     
-    # More flexible content type checking
-    if not (video.content_type and 
-            (video.content_type.startswith('video/') or 
-             (video.filename and video.filename.lower().endswith(('.mp4', '.avi', '.mov', '.mkv', '.wmv'))))):
-        raise HTTPException(status_code=400, detail="File must be a video")
-    
-    # Generate unique analysis ID
-    analysis_id = str(uuid.uuid4())
+    # Generate unique analysis ID if not provided
+    if not analysis_id:
+        analysis_id = str(uuid.uuid4())
     
     # Save uploaded file
     video_path = UPLOAD_DIR / f"{analysis_id}_{video.filename}"
@@ -408,7 +432,6 @@ async def upload_and_analyze_video(
 @app.get("/analysis/{analysis_id}/status", response_model=AnalysisStatus)
 async def get_analysis_status(analysis_id: str):
     """Get analysis status"""
-    # Check in-memory storage first
     if analysis_id in analysis_storage:
         data = analysis_storage[analysis_id]
         return AnalysisStatus(
@@ -419,7 +442,6 @@ async def get_analysis_status(analysis_id: str):
             total_frames=data.get("total_frames")
         )
     
-    # Check if analysis exists on disk
     saved_data = load_saved_analysis(analysis_id)
     if saved_data:
         return AnalysisStatus(
@@ -430,48 +452,49 @@ async def get_analysis_status(analysis_id: str):
             total_frames=saved_data.get("metadata", {}).get("total_frames")
         )
     
-    raise HTTPException(status_code=404, detail="Analysis not found")
+    raise AnalysisNotFoundError(analysis_id)
 
 @app.get("/analysis/{analysis_id}/results", response_model=List[AnalysisResult])
 async def get_analysis_results(analysis_id: str):
     """Get analysis results"""
-    # Check in-memory storage first
     if analysis_id in analysis_storage:
         data = analysis_storage[analysis_id]
         if data["status"] != "completed":
-            raise HTTPException(status_code=400, detail="Analysis not completed yet")
+            raise HTTPException(
+                status_code=400,
+                detail="Analysis not completed yet"
+            )
         return data.get("results", [])
     
-    # Check if analysis exists on disk
     saved_data = load_saved_analysis(analysis_id)
     if saved_data:
-        # Convert saved results to API model format
         results = []
         for result_data in saved_data.get("results", []):
             result = processor._convert_to_api_model(result_data)
             results.append(result)
         return results
     
-    raise HTTPException(status_code=404, detail="Analysis not found")
+    raise AnalysisNotFoundError(analysis_id)
 
 @app.get("/analysis/{analysis_id}/summary", response_model=MatchSummary)
 async def get_match_summary(analysis_id: str):
     """Get match summary"""
-    # Check in-memory storage first
     if analysis_id in analysis_storage:
         data = analysis_storage[analysis_id]
         if data["status"] != "completed":
-            raise HTTPException(status_code=400, detail="Analysis not completed yet")
+            raise HTTPException(
+                status_code=400,
+                detail="Analysis not completed yet"
+            )
         summary = data.get("summary", {})
         return MatchSummary(**summary)
     
-    # Check if analysis exists on disk
     saved_data = load_saved_analysis(analysis_id)
     if saved_data:
         summary = saved_data.get("summary", {})
         return MatchSummary(**summary)
     
-    raise HTTPException(status_code=404, detail="Analysis not found")
+    raise AnalysisNotFoundError(analysis_id)
 
 @app.get("/analyses")
 async def list_analyses():
@@ -515,8 +538,25 @@ async def list_analyses():
 
 @app.get("/health")
 async def health_check():
-    """Health check endpoint"""
-    return {"status": "healthy", "message": "Football Analysis API is running"}
+    """Health check endpoint with detailed status"""
+    try:
+        from backend.database.database import db_manager
+        db_status = "connected"
+        try:
+            if db_manager.engine:
+                db_manager.engine.connect()
+        except Exception:
+            db_status = "disconnected"
+    except ImportError:
+        db_status = "not_configured"
+    
+    return {
+        "status": "healthy",
+        "message": "Football Analysis API is running",
+        "database": db_status,
+        "cv2_available": CV2_AVAILABLE,
+        "analysis_modules_available": ANALYSIS_MODULES_AVAILABLE
+    }
 
 @app.get("/analysis/{analysis_id}/tactical-insights")
 async def get_tactical_insights(analysis_id: str):

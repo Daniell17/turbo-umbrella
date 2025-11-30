@@ -2,6 +2,9 @@ import { Injectable, Logger, HttpException, HttpStatus } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { HttpService } from '@nestjs/axios';
 import { firstValueFrom } from 'rxjs';
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
+import { Inject } from '@nestjs/common';
+import { Cache } from 'cache-manager';
 import { 
   LiveMatchesResponseDto, 
   GetLiveMatchesQueryDto, 
@@ -16,9 +19,12 @@ export class FootballService {
   private readonly apiKey: string;
   private readonly timeout: number;
 
+  private readonly rateLimitMap = new Map<string, { count: number; resetAt: number }>();
+
   constructor(
     private readonly httpService: HttpService,
     private readonly configService: ConfigService,
+    @Inject(CACHE_MANAGER) private cacheManager: Cache,
   ) {
     this.baseUrl = this.configService.get<string>('apiFootball.baseUrl');
     this.apiKey = this.configService.get<string>('apiFootball.apiKey');
@@ -44,8 +50,58 @@ export class FootballService {
     return queryParams.toString();
   }
 
-  private async makeApiRequest(endpoint: string, params: Record<string, any> = {}): Promise<any> {
+  private checkRateLimit(apiKey: string): void {
+    const now = Date.now();
+    const limit = this.rateLimitMap.get(apiKey);
+
+    if (limit) {
+      if (now < limit.resetAt) {
+        if (limit.count >= 100) {
+          throw new HttpException(
+            'Rate limit exceeded. Please try again later.',
+            HttpStatus.TOO_MANY_REQUESTS,
+          );
+        }
+        limit.count += 1;
+      } else {
+        limit.count = 1;
+        limit.resetAt = now + 60000;
+      }
+    } else {
+      this.rateLimitMap.set(apiKey, { count: 1, resetAt: now + 60000 });
+    }
+  }
+
+  private normalizeResponse(data: any): any {
+    if (!data || !data.response) {
+      return data;
+    }
+
+    return {
+      ...data,
+      response: Array.isArray(data.response) ? data.response : [data.response],
+    };
+  }
+
+  private async makeApiRequest(
+    endpoint: string,
+    params: Record<string, any> = {},
+    useCache: boolean = true,
+    ttl: number = 300,
+  ): Promise<any> {
+    const cacheKey = `football_api_${endpoint}_${JSON.stringify(params)}`;
+    
     try {
+      this.checkRateLimit(this.apiKey);
+      
+      if (useCache) {
+        const cached = await this.cacheManager.get<any>(cacheKey);
+        if (cached) {
+          this.logger.debug(`Cache hit for ${endpoint}`);
+          return cached;
+        }
+      }
+
       const queryString = this.buildQueryParams(params);
       const url = `${this.baseUrl}${endpoint}${queryString ? `?${queryString}` : ''}`;
       
@@ -66,15 +122,37 @@ export class FootballService {
         );
       }
 
-      return response.data;
+      const normalized = this.normalizeResponse(response.data);
+      
+      if (useCache) {
+        await this.cacheManager.set(cacheKey, normalized, ttl * 1000);
+      }
+
+      return normalized;
     } catch (error) {
       this.logger.error(`API request failed: ${error.message}`, error.stack);
       
+      if (error.status === HttpStatus.TOO_MANY_REQUESTS) {
+        throw error;
+      }
+      
       if (error.response) {
+        const fallbackData = await this.cacheManager.get<any>(cacheKey);
+        if (fallbackData) {
+          this.logger.warn(`Using cached data as fallback for ${endpoint}`);
+          return fallbackData;
+        }
+        
         throw new HttpException(
           `API Football request failed: ${error.response.data?.message || error.message}`,
           error.response.status || HttpStatus.INTERNAL_SERVER_ERROR,
         );
+      }
+      
+      const fallbackData = await this.cacheManager.get<any>(cacheKey);
+      if (fallbackData) {
+        this.logger.warn(`Using cached data as fallback for ${endpoint}`);
+        return fallbackData;
       }
       
       throw new HttpException(
