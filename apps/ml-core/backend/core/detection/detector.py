@@ -22,6 +22,7 @@ Enhanced with:
 import cv2
 import numpy as np
 import logging
+import os
 from typing import List, Tuple, Optional, Dict, Any
 from collections import deque
 from dataclasses import dataclass
@@ -50,7 +51,14 @@ class YOLODetector:
     Advanced YOLO-based detector with performance optimizations and enhanced features.
     """
     
-    def __init__(self, model_path: str = "yolov8n.pt", confidence_threshold: float = 0.5):
+    def __init__(self, model_path: Optional[str] = None, confidence_threshold: float = 0.5):
+        # Default to models/yolov8n.pt if exists, otherwise yolov8n.pt
+        if model_path is None:
+            if os.path.exists("models/yolov8n.pt"):
+                model_path = "models/yolov8n.pt"
+            else:
+                model_path = "yolov8n.pt"
+        
         self.model_path = model_path
         self.base_confidence = confidence_threshold
         self.model: Optional[Any] = None

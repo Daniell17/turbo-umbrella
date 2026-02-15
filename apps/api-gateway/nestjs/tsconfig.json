@@ -39,7 +39,10 @@
     },
     "types": [
       "jest",
-      "node"
+      "node",
+      "multer",
+      "express",
+      "pdfkit"
     ]
   },
   "include": [
