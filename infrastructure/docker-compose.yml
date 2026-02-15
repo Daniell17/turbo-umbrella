@@ -38,10 +38,12 @@ services:
       retries: 5
     restart: unless-stopped
 
-  # Python API
-  python-api:
-    build: .
-    container_name: football-python-api
+  # ML Core (Python FastAPI)
+  ml-core:
+    build:
+      context: ..
+      dockerfile: infrastructure/Dockerfile.ml-core
+    container_name: football-ml-core
     ports:
       - "8000:8000"
     environment:
@@ -55,9 +57,10 @@ services:
       - PYTHONPATH=/app
       - DEBUG=${DEBUG}
     volumes:
-      - ./uploads:/app/uploads
-      - ./results:/app/results
-      - ./data:/app/data
+      - ../apps/ml-core:/app
+      - ../models:/app/models
+      - uploads:/app/uploads
+      - results:/app/results
     depends_on:
       postgres:
         condition: service_healthy
@@ -70,16 +73,18 @@ services:
       timeout: 10s
       retries: 3
 
-  # NestJS API Gateway
-  nestjs-gateway:
-    build: ./nestjs
-    container_name: football-nestjs-gateway
+  # API Gateway (NestJS)
+  api-gateway:
+    build:
+      context: ../apps/api-gateway
+      dockerfile: ../../infrastructure/Dockerfile.api-gateway
+    container_name: football-api-gateway
     ports:
       - "3000:3000"
     environment:
       - NODE_ENV=${NODE_ENV}
       - PORT=${PORT}
-      - PYTHON_API_URL=http://python-api:8000
+      - PYTHON_API_URL=http://ml-core:8000
       - REDIS_HOST=redis
       - REDIS_PORT=${REDIS_PORT}
       - JWT_SECRET=${JWT_SECRET}
@@ -95,16 +100,20 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-      python-api:
+      ml-core:
         condition: service_healthy
     volumes:
-      - ./uploads:/app/uploads
+      - uploads:/app/uploads
     restart: unless-stopped
 
 volumes:
   postgres_data:
     driver: local
   redis_data:
+    driver: local
+  uploads:
+    driver: local
+  results:
     driver: local
 
 networks:

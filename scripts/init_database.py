@@ -7,9 +7,10 @@ import os
 import logging
 from pathlib import Path
 
-# Add the project root to Python path
-project_root = Path(__file__).parent
-sys.path.insert(0, str(project_root))
+# Add the ml-core to Python path
+project_root = Path(__file__).parent.parent
+ml_core_path = project_root / "apps" / "ml-core"
+sys.path.insert(0, str(ml_core_path))
 
 from backend.database.database import init_database, db_manager
 from backend.config.database import get_database_settings

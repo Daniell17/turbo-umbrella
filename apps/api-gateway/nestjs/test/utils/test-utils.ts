@@ -81,6 +81,7 @@ export class TestUtils {
       firstName: 'Test',
       lastName: 'User',
       role: 'user',
+      passwordHash: '$2a$12$LQv3c1yqBWVHxkd0LpX8UuF4vK5h5h5h5h5h5h5h5h5h5h5h5h5h5', // dummy hash for 'password123'
       isActive: true,
       emailVerified: false,
       createdAt: new Date(),
