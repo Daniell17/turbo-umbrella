@@ -1,9 +1,10 @@
-FROM python:3.11-slim-bullseye
+FROM python:3.11-slim-bookworm
 
 WORKDIR /app
 
-# Install minimal system dependencies (no OpenCV dependencies)
-RUN apt-get update && apt-get install -y \
+# Apply security updates and install minimal system dependencies (no OpenCV dependencies)
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends \
     libglib2.0-0 \
     libsm6 \
     libxext6 \
@@ -25,4 +26,4 @@ RUN mkdir -p uploads results
 EXPOSE 8000
 
 # Run the application
-CMD ["uvicorn", "backend.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "-c", "uvicorn backend.api.main:app --host 0.0.0.0 --port ${PORT:-8000}"]

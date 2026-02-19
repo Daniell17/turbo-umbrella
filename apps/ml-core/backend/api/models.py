@@ -1,15 +1,4 @@
-try:
-    from pydantic import BaseModel
-except ImportError:
-    # Fallback for when pydantic is not installed
-    class BaseModel:
-        def __init__(self, **kwargs):
-            for key, value in kwargs.items():
-                setattr(self, key, value)
-        
-        def dict(self):
-            return {k: v for k, v in self.__dict__.items() if not k.startswith('_')}
-
+from pydantic import BaseModel
 from typing import List, Dict, Optional, Any
 
 class PlayerPosition(BaseModel):

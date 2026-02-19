@@ -1,0 +1,12 @@
+{
+  "name": "turbo-umbrella",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "node scripts/start.js",
+    "start:python": "yarn --cwd apps/ml-core start",
+    "start:nestjs": "npm run start:dev --prefix apps/api-gateway/nestjs",
+    "push": "npm run db:push --prefix apps/api-gateway/nestjs",
+    "db:push": "npm run db:push --prefix apps/api-gateway/nestjs"
+  }
+}

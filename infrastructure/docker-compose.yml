@@ -16,7 +16,7 @@ services:
       - postgres_data:/var/lib/postgresql/data
       - ./init-scripts:/docker-entrypoint-initdb.d
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d football_analysis"]
+      test: ["CMD-SHELL", "pg_isready -U ${DATABASE_USER:-postgres} -d ${DATABASE_NAME:-football_analysis}"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -76,8 +76,8 @@ services:
   # API Gateway (NestJS)
   api-gateway:
     build:
-      context: ../apps/api-gateway
-      dockerfile: ../../infrastructure/Dockerfile.api-gateway
+      context: ../apps/api-gateway/nestjs
+      dockerfile: ../../../infrastructure/Dockerfile.api-gateway
     container_name: football-api-gateway
     ports:
       - "3000:3000"

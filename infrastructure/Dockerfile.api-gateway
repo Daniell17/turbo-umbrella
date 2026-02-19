@@ -1,10 +1,12 @@
-FROM node:18-alpine
+FROM node:20-alpine
 
 WORKDIR /app
 
+# Apply security updates for base image
+RUN apk update && apk upgrade --no-cache && rm -rf /var/cache/apk/*
+
 # Copy package files
 COPY package*.json ./
-COPY yarn.lock ./
 
 # Install dependencies
 RUN npm install
@@ -21,5 +23,5 @@ RUN npm run build
 # Expose port
 EXPOSE 3000
 
-# Run the application
-CMD ["npm", "run", "start:prod"]
+# Run migrations then start the application
+CMD ["sh", "-c", "npx prisma migrate deploy && npm run start:prod"]

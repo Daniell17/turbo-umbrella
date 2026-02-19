@@ -8,7 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from pathlib import Path
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from backend.api.middleware import LoggingMiddleware, SecurityMiddleware
+from backend.api.middleware import LoggingMiddleware, SecurityMiddleware, RateLimitMiddleware
 from backend.api.exceptions import AnalysisNotFoundError, VideoProcessingError
 from backend.api.validators import (
     validate_video_file, validate_video_header, sanitize_filename, validate_analysis_id
@@ -36,9 +36,10 @@ app = FastAPI(
     redoc_url="/redoc"
 )
 
-# Middleware
+# Middleware (order matters: last added = first executed)
 app.add_middleware(LoggingMiddleware)
 app.add_middleware(SecurityMiddleware)
+app.add_middleware(RateLimitMiddleware, max_requests=100, window_seconds=60)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
