@@ -103,7 +103,10 @@ async function bootstrap() {
     },
   });
 
-  const port = configService.get('PORT', 3000);
+  const portRaw = configService.get<string>('PORT') ?? configService.get<number>('port');
+  const port = (typeof portRaw === 'number' && !Number.isNaN(portRaw))
+    ? portRaw
+    : parseInt(String(portRaw || 3000), 10) || 3000;
   await app.listen(port);
 
   console.log(`🚀 Football Tactical Analysis Gateway running on: http://localhost:${port}`);

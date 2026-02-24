@@ -1,65 +1,90 @@
 import { Injectable, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { FootballService } from '../football/football.service';
 
 @Injectable()
 export class PlayersService {
   private readonly logger = new Logger(PlayersService.name);
 
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private footballService: FootballService,
+  ) {}
 
+  /** List players from Football-Data.org API (scorers from multiple leagues), not from DB */
   async findAll(
     skip: number = 0,
     limit: number = 50,
     search?: string,
     position?: string,
     teamId?: string,
+    nationality?: string,
   ) {
-    const where: any = {
-      isActive: true,
-    };
-
-    if (search) {
-      where.name = {
-        contains: search,
-        mode: 'insensitive',
+    const s = Number(skip) || 0;
+    const l = Number(limit) || 50;
+    try {
+      const { data: list } = await this.footballService.getPlayersSearch(search ?? '');
+      const raw = Array.isArray(list) ? list : [];
+      let filtered = raw;
+      if (position) {
+        const posLower = String(position).toLowerCase();
+        filtered = filtered.filter(
+          (p: any) =>
+            (p?.position ?? p?.positionShort ?? '').toLowerCase().includes(posLower),
+        );
+      }
+      if (teamId) {
+        const tid = String(teamId);
+        filtered = filtered.filter(
+          (p: any) =>
+            String(p?.teamId ?? p?.team?.id ?? '').toLowerCase() === tid.toLowerCase(),
+        );
+      }
+      if (nationality) {
+        const nat = String(nationality).toLowerCase();
+        filtered = filtered.filter(
+          (p: any) => (p?.nationality ?? '').toLowerCase().includes(nat),
+        );
+      }
+      const total = filtered.length;
+      const page = filtered.slice(s, s + l).map((p: any) => ({
+        id: String(p?.id ?? p?.playerId ?? ''),
+        name: p?.name ?? (p?.firstName && p?.lastName ? `${p.firstName} ${p.lastName}` : 'Unknown'),
+        position: p?.position ?? p?.positionShort ?? undefined,
+        nationality: p?.nationality ?? p?.country?.name ?? p?.country ?? undefined,
+        photoUrl: p?.photo ?? p?.image ?? p?.photoUrl ?? undefined,
+        jerseyNumber: p?.shirtNumber ?? p?.jerseyNumber ?? undefined,
+        goals: p?.goals ?? undefined,
+        playedMatches: p?.playedMatches ?? undefined,
+        team: p?.team
+          ? {
+              id: String(p.team?.id ?? ''),
+              name: p.team?.name ?? p.team?.shortName ?? undefined,
+              league: p.team?.league?.name ?? p.team?.league ?? undefined,
+              country: p.team?.country?.name ?? p.team?.country ?? undefined,
+            }
+          : undefined,
+        teamId: p?.team?.id ?? p?.teamId,
+      }));
+      return {
+        players: page,
+        total,
+        skip: s,
+        limit: l,
+        hasMore: s + l < total,
+      };
+    } catch (err) {
+      this.logger.warn(
+        `findAll (API) failed (returning empty list): ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return {
+        players: [],
+        total: 0,
+        skip: s,
+        limit: l,
+        hasMore: false,
       };
     }
-
-    if (position) {
-      where.position = position;
-    }
-
-    if (teamId) {
-      where.teamId = teamId;
-    }
-
-    const [players, total] = await Promise.all([
-      this.prisma.player.findMany({
-        where,
-        include: {
-          team: {
-            select: {
-              id: true,
-              name: true,
-              league: true,
-              country: true,
-            },
-          },
-        },
-        orderBy: { name: 'asc' },
-        skip: skip || 0,
-        take: limit || 50,
-      }),
-      this.prisma.player.count({ where }),
-    ]);
-
-    return {
-      players,
-      total,
-      skip: skip || 0,
-      limit: limit || 50,
-      hasMore: (skip || 0) + (limit || 50) < total,
-    };
   }
 
   async findOne(id: string) {

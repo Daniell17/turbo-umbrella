@@ -19,14 +19,19 @@ import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { PredictionsModule } from './modules/predictions/predictions.module';
 import { PrismaModule } from './common/prisma/prisma.module';
 import { configuration } from './config/configuration';
+import { resolve } from 'path';
 
 @Module({
   imports: [
-    // Configuration
+    // Configuration (load root .env when run from monorepo so FOOTBALL_DATA_API_KEY etc. are available)
     ConfigModule.forRoot({
       isGlobal: true,
       load: [configuration],
-      envFilePath: ['.env.local', '.env'],
+      envFilePath: [
+        '.env.local',
+        '.env',
+        resolve(process.cwd(), '../../../.env'),
+      ],
     }),
 
     PrismaModule,

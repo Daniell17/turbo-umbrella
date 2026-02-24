@@ -19,6 +19,7 @@ export class TeamsService {
     private footballService: FootballService,
   ) {}
 
+  /** List teams from Football-Data.org API (teams list filtered by search) — no DB fallback. */
   async findAll(
     skip: number = 0,
     limit: number = 100,
@@ -26,54 +27,43 @@ export class TeamsService {
     league?: string,
     country?: string,
   ) {
-    const where: any = {
-      isActive: true,
-    };
-
-    if (search) {
-      where.name = {
-        contains: search,
-        mode: 'insensitive',
-      };
+    const s = Number(skip) || 0;
+    const l = Number(limit) || 100;
+    try {
+      const { data: list } = await this.footballService.getClubsSearch(search ?? '');
+      const raw = Array.isArray(list) ? list : [];
+      let filtered = raw;
+      if (league) {
+        const leagueLower = String(league).toLowerCase();
+        filtered = filtered.filter(
+          (c: any) =>
+            (c?.league?.name ?? c?.league ?? '').toLowerCase().includes(leagueLower) ||
+            (c?.competition?.name ?? '').toLowerCase().includes(leagueLower),
+        );
+      }
+      if (country) {
+        const countryLower = String(country).toLowerCase();
+        filtered = filtered.filter(
+          (c: any) =>
+            (c?.country?.name ?? c?.country ?? '').toLowerCase().includes(countryLower),
+        );
+      }
+      const total = filtered.length;
+      const page = filtered.slice(s, s + l).map((c: any) => ({
+        id: String(c?.id ?? c?.clubId ?? ''),
+        name: c?.name ?? c?.shortName ?? 'Unknown',
+        country: c?.country?.name ?? c?.country ?? (typeof c?.country === 'string' ? c.country : undefined),
+        league: c?.league?.name ?? c?.competition?.name ?? c?.league ?? undefined,
+        logoUrl: c?.logo ?? c?.crest ?? c?.image ?? c?.logoUrl ?? undefined,
+        playerCount: Array.isArray(c?.players) ? c.players.length : undefined,
+      }));
+      return { teams: page, total, skip: s, limit: l };
+    } catch (err) {
+      this.logger.warn(
+        `findAll (API) failed (returning empty list): ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return { teams: [], total: 0, skip: s, limit: l };
     }
-
-    if (league) {
-      where.league = league;
-    }
-
-    if (country) {
-      where.country = country;
-    }
-
-    const [teams, total] = await Promise.all([
-      this.prisma.team.findMany({
-        where,
-        include: {
-          createdByUser: true,
-        },
-        orderBy: { createdAt: 'desc' },
-        skip: skip || 0,
-        take: limit || 100,
-      }),
-      this.prisma.team.count({ where }),
-    ]);
-
-    // Get player counts for each team
-    const teamsWithPlayerCounts = await Promise.all(
-      teams.map(async (team) => {
-        const playerCount = await this.prisma.player.count({
-          where: { teamId: team.id, isActive: true },
-        });
-        return { ...team, playerCount };
-      }),
-    );
-
-    return {
-      teams: teamsWithPlayerCounts,
-      total,
-      skip,
-      limit,
-    };
   }
 
   async findOne(id: string) {
@@ -367,19 +357,21 @@ export class TeamsService {
     try {
       const teamsResponse = await this.footballService.getTeams();
 
-      if (teamsResponse && teamsResponse.response) {
+      if (teamsResponse?.response?.length) {
         const matchingTeam = teamsResponse.response.find((t: any) =>
-          t.team?.name?.toLowerCase().includes(team.name.toLowerCase()),
+          (t?.name ?? t?.team?.name ?? '')
+            .toLowerCase()
+            .includes(team.name.toLowerCase()),
         );
 
         if (matchingTeam) {
-          const apiTeam = matchingTeam.team;
+          const apiTeam = matchingTeam.team ?? matchingTeam;
           const updated = await this.prisma.team.update({
             where: { id: teamId },
             data: {
-              logoUrl: apiTeam.logo || team.logoUrl,
-              league: apiTeam.league?.name || team.league,
-              country: apiTeam.country?.name || team.country,
+              logoUrl: apiTeam.logo ?? apiTeam.crest ?? apiTeam.logoUrl ?? team.logoUrl,
+              league: apiTeam.league?.name ?? apiTeam.league ?? team.league,
+              country: apiTeam.country?.name ?? apiTeam.country ?? team.country,
               updatedAt: new Date(),
             },
           });

@@ -32,6 +32,7 @@ export class PlayersController {
   @ApiQuery({ name: 'search', required: false, type: String })
   @ApiQuery({ name: 'position', required: false, type: String })
   @ApiQuery({ name: 'teamId', required: false, type: String })
+  @ApiQuery({ name: 'nationality', required: false, type: String })
   @ApiResponse({ status: 200, description: 'Players retrieved successfully' })
   async findAll(
     @Query('skip') skip: number = 0,
@@ -39,6 +40,7 @@ export class PlayersController {
     @Query('search') search?: string,
     @Query('position') position?: string,
     @Query('teamId') teamId?: string,
+    @Query('nationality') nationality?: string,
   ) {
     return await this.playersService.findAll(
       skip,
@@ -46,6 +48,7 @@ export class PlayersController {
       search,
       position,
       teamId,
+      nationality,
     );
   }
 

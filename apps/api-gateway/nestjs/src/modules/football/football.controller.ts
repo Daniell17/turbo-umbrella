@@ -202,6 +202,18 @@ export class FootballController {
     return this.footballService.getTeamMatches(teamId, query);
   }
 
+  @Get('teams/:teamId')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Get team by ID',
+    description: 'Retrieve team detail including squad (Football-Data.org)',
+  })
+  @ApiResponse({ status: 200, description: 'Team retrieved successfully' })
+  @ApiParam({ name: 'teamId', description: 'Team ID (Football-Data.org)', example: 61 })
+  async getTeamById(@Param('teamId', ParseIntPipe) teamId: number): Promise<any> {
+    return this.footballService.getTeamById(teamId);
+  }
+
   @Get('leagues')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ 
