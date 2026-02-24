@@ -5,7 +5,18 @@ import { PrismaService } from './common/prisma/prisma.service';
 @ApiTags('Health')
 @Controller()
 export class AppController {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService) { }
+
+  @Get()
+  @ApiOperation({ summary: 'API Information' })
+  async getApiInfo() {
+    return {
+      name: 'Football Tactical Analysis Gateway',
+      version: '1.0.0',
+      description: 'API for football match analysis and simulation',
+      documentation: '/api/docs',
+    };
+  }
 
   @Get('health')
   @ApiOperation({ summary: 'Health check endpoint' })

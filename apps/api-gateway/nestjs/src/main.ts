@@ -55,12 +55,12 @@ async function bootstrap() {
     origin: (origin, callback) => {
       // Allow requests with no origin (like mobile apps or curl requests)
       if (!origin) return callback(null, true);
-      
+
       // Check if origin is in allowed list
       if (corsOrigins.includes(origin)) {
         return callback(null, true);
       }
-      
+
       // In development, allow localhost
       const nodeEnv = configService.get('NODE_ENV') || 'development';
       if (nodeEnv === 'development' && origin && origin.startsWith('http://localhost:')) {
@@ -77,7 +77,9 @@ async function bootstrap() {
 
   // API prefix
   const apiPrefix = configService.get('API_PREFIX', 'api/v1');
-  app.setGlobalPrefix(apiPrefix);
+  app.setGlobalPrefix(apiPrefix, {
+    exclude: ['/', 'health', 'simulator', 'dna'],
+  });
 
   // Swagger documentation
   const config = new DocumentBuilder()

@@ -17,6 +17,8 @@ import { FiltersModule } from './modules/filters/filters.module';
 import { CollaborationModule } from './modules/collaboration/collaboration.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { PredictionsModule } from './modules/predictions/predictions.module';
+import { SimulatorModule } from './modules/simulator/simulator.module';
+import { DNAModule } from './modules/dna/dna.module';
 import { PrismaModule } from './common/prisma/prisma.module';
 import { configuration } from './config/configuration';
 import { resolve } from 'path';
@@ -105,8 +107,10 @@ import { resolve } from 'path';
     CollaborationModule,
     AnalyticsModule,
     PredictionsModule,
+    SimulatorModule,
+    DNAModule,
   ],
   controllers: [AppController],
   providers: [AppService],
 })
-export class AppModule {}
+export class AppModule { }
