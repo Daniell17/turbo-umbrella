@@ -32,7 +32,10 @@ export class SignedRequestGuard implements CanActivate {
       throw new UnauthorizedException('Request signature and timestamp are required');
     }
 
-    const secret = this.configService.get<string>('REQUEST_SIGNING_SECRET') || 'change-in-production';
+    const secret = this.configService.get<string>('REQUEST_SIGNING_SECRET');
+    if (!secret) {
+      throw new UnauthorizedException('Request signing is not configured');
+    }
     const method = request.method;
     const path = request.path;
     const body = request.body;

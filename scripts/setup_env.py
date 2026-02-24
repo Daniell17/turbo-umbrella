@@ -11,7 +11,7 @@ def setup_environment():
     project_root = Path(__file__).parent.parent
     
     # Copy root .env.example to .env if it doesn't exist
-    env_example = project_root / "env.example"
+    env_example = project_root / ".env.example"
     env_file = project_root / ".env"
     
     if env_example.exists() and not env_file.exists():
@@ -22,8 +22,8 @@ def setup_environment():
         print(f"⚠️  {env_file} already exists, skipping...")
     
     # Copy API Gateway .env.example to .env if it doesn't exist
-    gateway_env_example = project_root / "apps" / "api-gateway" / "env.example"
-    gateway_env_file = project_root / "apps" / "api-gateway" / ".env"
+    gateway_env_example = project_root / "apps" / "api-gateway" / "nestjs" / ".env.example"
+    gateway_env_file = project_root / "apps" / "api-gateway" / "nestjs" / ".env"
     
     if gateway_env_example.exists() and not gateway_env_file.exists():
         shutil.copy2(gateway_env_example, gateway_env_file)

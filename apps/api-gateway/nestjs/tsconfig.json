@@ -37,12 +37,8 @@
         "src/services/*"
       ]
     },
-    "types": [
-      "jest",
-      "node",
-      "multer",
-      "express",
-      "pdfkit"
+    "typeRoots": [
+      "./node_modules/@types"
     ]
   },
   "include": [

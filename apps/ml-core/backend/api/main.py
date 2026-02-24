@@ -16,6 +16,9 @@ from backend.api.validators import (
 from backend.config.settings import CORS_ORIGINS
 from backend.api.models import VideoUploadResponse, AnalysisStatus
 from backend.api.services.analysis import analysis_service
+from backend.api.routers.analysis import router as analysis_router
+from backend.api.routers.dna import router as dna_router
+from backend.api.routers.simulator import router as simulator_router
 
 # Configure logging
 logging.basicConfig(
@@ -195,6 +198,12 @@ async def get_analysis_result(analysis_id: str):
     # We return the raw results list for now to maintain some backward compat structure
     # ideally we return a wrapper object.
     return results
+
+# Register routers
+app.include_router(analysis_router)
+app.include_router(dna_router)
+app.include_router(simulator_router)
+
 
 @app.get("/analyses")
 async def list_analyses():

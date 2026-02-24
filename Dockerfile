@@ -31,7 +31,7 @@ COPY --from=build-api-gateway /app/node_modules/.prisma ./node_modules/.prisma
 EXPOSE 3000
 # Use shell form to allow variable expansion for $PORT if needed, 
 # though NestJS usually picks up PORT env var automatically.
-CMD ["sh", "-c", "npx prisma migrate deploy && npm run start:prod"]
+CMD ["sh", "-c", "npx prisma db push --skip-generate && npm run start:prod"]
 
 # --- Environment for ML Core (Python FastAPI) ---
 FROM python:3.10-slim AS ml-core

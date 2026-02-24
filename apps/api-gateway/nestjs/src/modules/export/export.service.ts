@@ -454,8 +454,13 @@ export class ExportService {
   }
 
   async getDownloadPath(fileName: string, userId: string): Promise<string> {
-    const filePath = path.join(this.uploadDir, 'exports', fileName);
-    
+    // Sanitize fileName to prevent path traversal
+    const sanitized = path.basename(fileName);
+    if (sanitized !== fileName) {
+      throw new BadRequestException('Invalid file name');
+    }
+    const filePath = path.join(this.uploadDir, 'exports', sanitized);
+
     try {
       await fs.access(filePath);
       const exportRecord = await this.prisma.dataExport.findFirst({

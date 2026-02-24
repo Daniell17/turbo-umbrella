@@ -185,7 +185,8 @@ class YOLODetector:
         """
         players = []
         ball = None
-        
+        best_ball_conf = 0.0
+
         original_height, original_width = original_shape[:2]
         
         for box in results.boxes:
@@ -219,8 +220,9 @@ class YOLODetector:
             elif cls == self.ball_class_id:
                 # Use adaptive confidence for ball (lower threshold)
                 if conf >= self.adaptive_confidence['ball']:
-                    if ball is None or conf > ball[4] if len(ball) > 4 else True:
+                    if ball is None or conf > best_ball_conf:
                         ball = (x1, y1, w, h)
+                        best_ball_conf = conf
         
         # Limit number of detections
         if len(players) > self.max_detections:

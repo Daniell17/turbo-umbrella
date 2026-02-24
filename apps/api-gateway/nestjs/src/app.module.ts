@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Logger, Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { CacheModule } from '@nestjs/cache-manager';
@@ -75,15 +75,15 @@ import { resolve } from 'path';
             database: redisDb,
           });
 
-          console.log('Redis cache connected successfully');
+          // Redis connected successfully
           return {
             store: store as any,
             ttl: 300000, // 5 minutes in milliseconds
           };
         } catch (error) {
-          console.warn(
-            'Redis connection failed, using in-memory cache:',
-            error instanceof Error ? error.message : 'Unknown error',
+          const logger = new Logger('CacheModule');
+          logger.warn(
+            `Redis connection failed, using in-memory cache: ${error instanceof Error ? error.message : 'Unknown error'}`,
           );
           // Return in-memory cache configuration (default behavior)
           return {

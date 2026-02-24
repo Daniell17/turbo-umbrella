@@ -19,7 +19,6 @@ export enum ExportFormat {
   JSON = 'json',
   CSV = 'csv',
   PDF = 'pdf',
-  EXCEL = 'excel',
 }
 
 export enum ExportStatus {

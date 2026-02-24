@@ -1,5 +1,5 @@
 import { NestFactory } from '@nestjs/core';
-import { ValidationPipe } from '@nestjs/common';
+import { Logger, ValidationPipe } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
 import helmet from 'helmet';
@@ -61,16 +61,12 @@ async function bootstrap() {
         return callback(null, true);
       }
       
-      // Allow all Vercel deployments
-      if (origin && origin.endsWith('.vercel.app')) {
+      // In development, allow localhost
+      const nodeEnv = configService.get('NODE_ENV') || 'development';
+      if (nodeEnv === 'development' && origin && origin.startsWith('http://localhost:')) {
         return callback(null, true);
       }
-      
-      // Allow localhost with any port for development
-      if (origin && origin.startsWith('http://localhost:')) {
-        return callback(null, true);
-      }
-      
+
       return callback(new Error('Not allowed by CORS'), false);
     },
     credentials: true,
@@ -109,9 +105,10 @@ async function bootstrap() {
     : parseInt(String(portRaw || 3000), 10) || 3000;
   await app.listen(port);
 
-  console.log(`🚀 Football Tactical Analysis Gateway running on: http://localhost:${port}`);
-  console.log(`📚 API Documentation available at: http://localhost:${port}/api/docs`);
-  console.log(`🐍 Python API URL: ${configService.get('PYTHON_API_URL')}`);
+  const logger = new Logger('Bootstrap');
+  logger.log(`Football Tactical Analysis Gateway running on: http://localhost:${port}`);
+  logger.log(`API Documentation available at: http://localhost:${port}/api/docs`);
+  logger.log(`Python API URL: ${configService.get('PYTHON_API_URL')}`);
 }
 
 bootstrap();
