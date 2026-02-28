@@ -236,23 +236,103 @@ class YOLODetector:
                                   current_ball: Optional[Tuple[int, int, int, int]]) -> Tuple[List[Tuple[int, int, int, int]], Optional[Tuple[int, int, int, int]]]:
         """
         Apply temporal smoothing to reduce detection flicker.
-        Uses previous detections to stabilize current detections.
+        Matches current detections to previous frame by center distance and interpolates.
         """
         if not self.detection_cache:
             return current_players, current_ball
-        
-        # Simple smoothing: if detection count changes dramatically, use average
-        if len(self.detection_cache) >= 2:
-            prev_players = self.detection_cache[-1]['players']
-            
-            # If player count changes dramatically, use previous count as reference
-            if abs(len(current_players) - len(prev_players)) > 5:
-                # Use weighted average
-                alpha = 0.7  # Weight for current detection
-                # In full implementation, would match detections and interpolate
-                pass
-        
-        return current_players, current_ball
+
+        prev = self.detection_cache[-1]
+        prev_players = prev["players"]
+        prev_ball = prev.get("ball")
+
+        # Smooth ball: weighted average of center if both current and previous exist
+        out_ball = current_ball
+        if current_ball and prev_ball:
+            alpha = 0.7
+            cx = int(alpha * (current_ball[0] + current_ball[2] / 2) + (1 - alpha) * (prev_ball[0] + prev_ball[2] / 2))
+            cy = int(alpha * (current_ball[1] + current_ball[3] / 2) + (1 - alpha) * (prev_ball[1] + prev_ball[3] / 2))
+            bw, bh = current_ball[2], current_ball[3]
+            out_ball = (max(0, cx - bw // 2), max(0, cy - bh // 2), bw, bh)
+
+        # If player count is stable or change is small, return current (optionally smoothed)
+        if len(self.detection_cache) < 2:
+            return current_players, out_ball
+
+        prev_players = self.detection_cache[-1]["players"]
+        if abs(len(current_players) - len(prev_players)) <= 5:
+            return current_players, out_ball
+
+        # Match current detections to previous by center distance and interpolate
+        def center(bbox: Tuple[int, int, int, int]) -> Tuple[float, float]:
+            x, y, w, h = bbox
+            return (x + w / 2.0, y + h / 2.0)
+
+        def dist(c1: Tuple[float, float], c2: Tuple[float, float]) -> float:
+            return (c1[0] - c2[0]) ** 2 + (c1[1] - c2[1]) ** 2
+
+        alpha = 0.7  # weight for current frame
+        out_players: List[Tuple[int, int, int, int]] = []
+
+        if len(current_players) >= len(prev_players):
+            # Use all current; match and interpolate where we have a previous
+            used_prev = set()
+            for curr in current_players:
+                cc = center(curr)
+                best_j = None
+                best_d = float("inf")
+                for j, prev in enumerate(prev_players):
+                    if j in used_prev:
+                        continue
+                    d = dist(cc, center(prev))
+                    if d < best_d:
+                        best_d = d
+                        best_j = j
+                if best_j is not None and best_d < 150 ** 2:  # 150 px radius
+                    used_prev.add(best_j)
+                    p = prev_players[best_j]
+                    nc = (
+                        alpha * cc[0] + (1 - alpha) * center(p)[0],
+                        alpha * cc[1] + (1 - alpha) * center(p)[1],
+                    )
+                    w = int(alpha * curr[2] + (1 - alpha) * p[2])
+                    h = int(alpha * curr[3] + (1 - alpha) * p[3])
+                    out_players.append(
+                        (int(nc[0] - w / 2), int(nc[1] - h / 2), w, h)
+                    )
+                else:
+                    out_players.append(curr)
+        else:
+            # Fewer current than previous: keep current and interpolate with nearest previous
+            used_prev = set()
+            for curr in current_players:
+                cc = center(curr)
+                best_j = None
+                best_d = float("inf")
+                for j, prev in enumerate(prev_players):
+                    if j in used_prev:
+                        continue
+                    d = dist(cc, center(prev))
+                    if d < best_d:
+                        best_d = d
+                        best_j = j
+                if best_j is not None and best_d < 200 ** 2:
+                    used_prev.add(best_j)
+                    p = prev_players[best_j]
+                    nc = (
+                        alpha * cc[0] + (1 - alpha) * center(p)[0],
+                        alpha * cc[1] + (1 - alpha) * center(p)[1],
+                    )
+                    w = int(alpha * curr[2] + (1 - alpha) * p[2])
+                    h = int(alpha * curr[3] + (1 - alpha) * p[3])
+                    out_players.append(
+                        (int(nc[0] - w / 2), int(nc[1] - h / 2), w, h)
+                    )
+                else:
+                    out_players.append(curr)
+
+        if len(out_players) > self.max_detections:
+            out_players = out_players[: self.max_detections]
+        return out_players, out_ball
     
     def _mock_detect(self, frame: np.ndarray) -> Tuple[List[Tuple[int, int, int, int]], Optional[Tuple[int, int, int, int]]]:
         """Mock detection for testing when YOLO is not available"""
