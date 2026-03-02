@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
 import { SimulatorService } from './simulator.service';
 import { JwtAuthGuard } from '../auth/guards/auth.guards';
@@ -40,5 +40,11 @@ export class SimulatorController {
     @ApiResponse({ status: 200, description: 'Simulation completed' })
     async runSimulation(@Body() data: any) {
         return this.simulatorService.runSimulation(data);
+    }
+
+    @Get('results/:simulationId')
+    @ApiOperation({ summary: 'Get simulation results' })
+    async getResults(@Param('simulationId') simulationId: string) {
+        return this.simulatorService.getResults(simulationId);
     }
 }

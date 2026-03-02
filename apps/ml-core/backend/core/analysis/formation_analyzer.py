@@ -25,7 +25,7 @@ import time
 import numpy as np
 import logging
 from typing import Dict, List, Tuple, Optional, Any
-from collections import defaultdict, deque
+from collections import defaultdict, deque, Counter
 from dataclasses import dataclass, field
 from sklearn.cluster import KMeans, DBSCAN
 from scipy.spatial.distance import cdist
@@ -70,6 +70,8 @@ class FormationAnalyzer:
 
     # Sliding window size for stability calculation
     STABILITY_WINDOW_SIZE = 20
+    # Sliding window for temporal formation voting (majority over last N frames)
+    FORMATION_VOTE_WINDOW_SIZE = 25
 
     def __init__(self):
         # Comprehensive formation database with patterns
@@ -163,6 +165,10 @@ class FormationAnalyzer:
         self._match_events: List[MatchEvent] = []
         # Map timestamps to active formations: {team_id: [(timestamp, formation), ...]}
         self._formation_timeline: Dict[str, List[Tuple[float, str]]] = defaultdict(list)
+        # Sliding window of per-frame formation labels for temporal voting (stable formation)
+        self._formation_vote_window: Dict[str, deque] = defaultdict(
+            lambda: deque(maxlen=FormationAnalyzer.FORMATION_VOTE_WINDOW_SIZE)
+        )
 
     def detect_formation(self, player_positions: List[Tuple[float, float]],
                          field_analyzer,
@@ -216,28 +222,68 @@ class FormationAnalyzer:
                 logger.warning("Insufficient players per team after separation")
                 return None
 
-            # Detect formation for each team with confidence
+            # Detect formation for each team with confidence (raw per-frame result)
             formation1_detection = self._analyze_team_formation_advanced(team1_positions, 'team1', ts)
             formation2_detection = self._analyze_team_formation_advanced(team2_positions, 'team2', ts)
 
+            raw1 = formation1_detection.formation if formation1_detection else 'unknown'
+            raw2 = formation2_detection.formation if formation2_detection else 'unknown'
+
+            # Temporal voting: append raw and take majority over sliding window
+            self._formation_vote_window['team1'].append(raw1)
+            self._formation_vote_window['team2'].append(raw2)
+            stable_team1 = self._formation_mode(self._formation_vote_window['team1'])
+            stable_team2 = self._formation_mode(self._formation_vote_window['team2'])
+
             result = {
-                'team1': formation1_detection.formation if formation1_detection else 'unknown',
-                'team2': formation2_detection.formation if formation2_detection else 'unknown'
+                'team1': stable_team1,
+                'team2': stable_team2
             }
 
-            # Store detection results for analysis
+            # Store detection results with stable formation and confidence from window agreement
             if formation1_detection:
-                self.formation_history['team1'].append(formation1_detection)
-                self._formation_timeline['team1'].append((ts, formation1_detection.formation))
+                win1 = list(self._formation_vote_window['team1'])
+                agreement1 = win1.count(stable_team1) / len(win1) if win1 else 0.0
+                conf1 = 0.7 * formation1_detection.confidence + 0.3 * agreement1
+                det1 = FormationDetection(
+                    formation=stable_team1,
+                    confidence=min(1.0, conf1),
+                    line_counts=formation1_detection.line_counts,
+                    player_distribution=formation1_detection.player_distribution,
+                    stability_score=formation1_detection.stability_score,
+                    alternative_formations=formation1_detection.alternative_formations,
+                    timestamp=ts
+                )
+                self.formation_history['team1'].append(det1)
+                self._formation_timeline['team1'].append((ts, stable_team1))
             if formation2_detection:
-                self.formation_history['team2'].append(formation2_detection)
-                self._formation_timeline['team2'].append((ts, formation2_detection.formation))
+                win2 = list(self._formation_vote_window['team2'])
+                agreement2 = win2.count(stable_team2) / len(win2) if win2 else 0.0
+                conf2 = 0.7 * formation2_detection.confidence + 0.3 * agreement2
+                det2 = FormationDetection(
+                    formation=stable_team2,
+                    confidence=min(1.0, conf2),
+                    line_counts=formation2_detection.line_counts,
+                    player_distribution=formation2_detection.player_distribution,
+                    stability_score=formation2_detection.stability_score,
+                    alternative_formations=formation2_detection.alternative_formations,
+                    timestamp=ts
+                )
+                self.formation_history['team2'].append(det2)
+                self._formation_timeline['team2'].append((ts, stable_team2))
 
             return result
 
         except Exception as e:
             logger.error(f"Formation detection error: {e}", exc_info=True)
             return None
+
+    def _formation_mode(self, window: deque) -> str:
+        """Return the most common formation in the sliding window (stable formation)."""
+        if not window:
+            return 'unknown'
+        counts = Counter(window)
+        return counts.most_common(1)[0][0]
 
     def _separate_teams_advanced(
         self,
@@ -360,14 +406,21 @@ class FormationAnalyzer:
                                     x_coords: np.ndarray) -> List[List[Tuple[float, float]]]:
         """
         Group players into defensive lines using advanced clustering.
-        Uses DBSCAN for better outlier handling and adaptive thresholds.
+        Uses DBSCAN with scale-adaptive eps (fraction of X range, clamped to 4–15 m).
         """
         if len(positions) < 2:
             return [positions]
 
-        # Use DBSCAN to cluster by X coordinate
+        x_min, x_max = float(np.min(x_coords)), float(np.max(x_coords))
+        x_range = x_max - x_min
+        if x_range <= 0:
+            return [positions]
+        # Scale-adaptive eps: ~5–10% of span, clamped so it works across pitch sizes
+        eps = float(np.clip(x_range * 0.08, 4.0, 15.0))
+        min_samples = 1 if len(positions) < 8 else 2
+
         x_coords_2d = x_coords.reshape(-1, 1)
-        clustering = DBSCAN(eps=8.0, min_samples=2).fit(x_coords_2d)
+        clustering = DBSCAN(eps=eps, min_samples=min_samples).fit(x_coords_2d)
 
         lines = defaultdict(list)
         for i, label in enumerate(clustering.labels_):

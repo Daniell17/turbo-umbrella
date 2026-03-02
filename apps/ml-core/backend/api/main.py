@@ -12,6 +12,8 @@ from backend.api.services.analysis import analysis_service
 from backend.api.routers.analysis import router as analysis_router
 from backend.api.routers.dna import router as dna_router
 from backend.api.routers.simulator import router as simulator_router
+from backend.api.routers.archive import router as archive_router
+from backend.api.routers.export import router as export_router
 
 # Configure logging
 logging.basicConfig(
@@ -119,6 +121,8 @@ async def health_check():
 app.include_router(analysis_router)
 app.include_router(dna_router)
 app.include_router(simulator_router)
+app.include_router(archive_router)
+app.include_router(export_router)
 
 if __name__ == "__main__":
     import uvicorn

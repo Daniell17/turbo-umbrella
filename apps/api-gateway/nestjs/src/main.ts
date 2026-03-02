@@ -78,7 +78,7 @@ async function bootstrap() {
   // API prefix
   const apiPrefix = configService.get('API_PREFIX', 'api/v1');
   app.setGlobalPrefix(apiPrefix, {
-    exclude: ['/', 'health', 'simulator', 'dna'],
+    exclude: ['/', 'health', 'simulator', 'dna', 'archive', 'export'],
   });
 
   // Swagger documentation

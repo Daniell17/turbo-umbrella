@@ -80,4 +80,16 @@ export class SimulatorService {
             throw error;
         }
     }
+
+    async getResults(simulationId: string) {
+        try {
+            const response = await firstValueFrom(
+                this.httpService.get(`${this.pythonApiUrl}/simulator/results/${simulationId}`),
+            );
+            return response.data;
+        } catch (error) {
+            this.logger.error(`Failed to fetch simulation results: ${error.message}`);
+            throw error;
+        }
+    }
 }

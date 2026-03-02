@@ -113,3 +113,142 @@ class LiveAnalysis(BaseModel):
     formation_snapshot: Dict[str, str]
     immediate_threats: List[str]
     tactical_suggestions: List[str]
+
+
+# ─── Layer 2: Stats DTOs ───────────────────────────────────────────
+
+class SimpleStatsView(BaseModel):
+    """Simple Stats (Casual / Fans) - understand the game in 60 seconds"""
+    analysis_id: str
+    formation: Optional[str] = None
+    possession_pct: Optional[Dict[str, float]] = None
+    heatmap: Optional[Dict[str, Any]] = None
+    pressing_intensity: str = "Medium"  # Low / Medium / High
+    compactness_label: str = "Normal"  # Compact / Normal / Stretched
+    tactical_summary: str = ""
+
+class ZoneOccupation(BaseModel):
+    zone_id: str
+    zone_name: str
+    team1_count: float
+    team2_count: float
+
+class FormationChange(BaseModel):
+    minute: float
+    formation: str
+    confidence: float = 0.0
+
+class PhaseMetric(BaseModel):
+    phase: str
+    duration_pct: float
+    metrics: Dict[str, float]
+
+class AdvancedStatsView(BaseModel):
+    """Advanced Stats (Analyst-friendly)"""
+    analysis_id: str
+    compactness_index: float = 0.0
+    line_spacing: Dict[str, float] = {}
+    phase_metrics: List[PhaseMetric] = []
+    zone_occupation: List[ZoneOccupation] = []
+    formation_timeline: List[FormationChange] = []
+    radar_metrics: Dict[str, float] = {}
+    pressing_recoveries: int = 0
+    build_up_width_pct: float = 0.0
+
+class MatchIntelligence(BaseModel):
+    """Match Intelligence Panel data"""
+    analysis_id: str
+    tactical_shifts: List[Dict[str, Any]] = []
+    formation_morph: List[FormationChange] = []
+    pressing_trigger_map: List[Dict[str, Any]] = []
+    vulnerability_zones: List[Dict[str, Any]] = []
+    momentum_timeline: List[Dict[str, float]] = []
+
+class TimelineSegment(BaseModel):
+    """Per-minute/segment state for interactive replay"""
+    minute: float
+    formation_home: str = "unknown"
+    formation_away: str = "unknown"
+    defensive_shape: Optional[List[Dict[str, float]]] = None
+    offensive_shape: Optional[List[Dict[str, float]]] = None
+    overload_zones: List[Dict[str, Any]] = []
+    events: List[Dict[str, Any]] = []
+    phase: str = "unknown"
+
+class NarrativeSection(BaseModel):
+    title: str
+    content: str
+    metrics: Dict[str, Any] = {}
+
+class TacticalNarrative(BaseModel):
+    """LLM-generated tactical narrative"""
+    analysis_id: str
+    sections: List[NarrativeSection] = []
+    generated_at: Optional[str] = None
+    model_used: Optional[str] = None
+
+class ArchiveMatch(BaseModel):
+    """Archived match metadata. Field names aligned with frontend types/api.ts ArchiveMatch."""
+    match_id: str
+    competition: str = ""
+    date: str = ""
+    home_team: str = ""
+    away_team: str = ""
+    score: Optional[str] = None
+    style_archetype: str = ""
+    pressing_intensity: str = ""
+    formation_type: str = ""
+    analysis_id: Optional[str] = None
+    dna_summary: Optional[Dict[str, Any]] = None
+    strengths: List[str] = []
+    weaknesses: List[str] = []
+
+
+class ArchiveListResponse(BaseModel):
+    """Response for GET /archive/matches. Aligned with frontend ArchiveMatchesResponse."""
+    matches: List[ArchiveMatch]
+    total: int
+
+
+class TeamDNAVector(BaseModel):
+    """Team DNA vector"""
+    team_id: str
+    team_name: str = ""
+    vector: Dict[str, float] = {}
+    archetype: str = ""
+    summary: str = ""
+    cluster_id: Optional[int] = None
+
+class CompatibilityResult(BaseModel):
+    """Opponent compatibility analysis"""
+    team_a: str
+    team_b: str
+    compatibility_score: float = 0.0
+    zone_conflicts: List[Dict[str, Any]] = []
+    overload_zones: List[Dict[str, Any]] = []
+    press_resistance_index: float = 0.0
+    mismatch_alerts: List[str] = []
+
+class SimulationRequest(BaseModel):
+    """What-If simulation input"""
+    defensive_line_height: float = 0.5
+    press_intensity: float = 0.5
+    formation: str = "4-4-2"
+    base_match_state: Optional[Dict[str, Any]] = None
+
+class SimulationResponse(BaseModel):
+    """What-If simulation output"""
+    simulation_id: str
+    compactness: float = 0.0
+    vulnerability: float = 0.0
+    transition_exposure: float = 0.0
+    outcome: Dict[str, Any] = {}
+    recommendations: List[str] = []
+
+class ExportRequest(BaseModel):
+    format: str = "pdf"  # pdf | csv
+
+class ExportResponse(BaseModel):
+    download_url: str
+    format: str
+    generated_at: str

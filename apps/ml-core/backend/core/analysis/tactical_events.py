@@ -100,6 +100,15 @@ class TacticalEventDetector:
         self.offside_threshold = 2.0  # meters
         self.phase_transition_threshold = 25.0  # meters
 
+        # High regain tracking
+        self._prev_possession_team: Optional[str] = None
+
+        # Line break tracking
+        self._last_backline_x: Optional[float] = None
+
+        # Switch of play tracking
+        self._ball_y_history: deque = deque(maxlen=10)
+
         # Performance tracking
         self.detection_times = deque(maxlen=100)
 
@@ -190,9 +199,36 @@ class TacticalEventDetector:
             if defensive_recovery:
                 events.append(defensive_recovery)
 
+            # Detect high regain
+            if ball_pos:
+                high_regain = self._detect_high_regain(frame_data)
+                if high_regain:
+                    events.append(high_regain)
+
+            # Detect line break
+            if ball_pos and self.last_ball_position:
+                line_break = self._detect_line_break(frame_data)
+                if line_break:
+                    events.append(line_break)
+
+            # Detect overload
+            overload = self._detect_overload(frame_data)
+            if overload:
+                events.append(overload)
+
+            # Detect switch of play
+            if ball_pos:
+                self._ball_y_history.append(ball_pos[1])
+                switch = self._detect_switch_of_play(frame_data)
+                if switch:
+                    events.append(switch)
+
             # Store events
             for event in events:
                 self.event_history.append(event)
+
+            # Update previous possession for high-regain detection
+            self._prev_possession_team = self.possession_team
 
             # Update state
             if ball_pos:
@@ -1065,6 +1101,195 @@ class TacticalEventDetector:
 
         except Exception as e:
             logger.error(f"Defensive recovery detection error: {e}")
+            return None
+
+    def _detect_high_regain(self, frame_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Detect high regain: possession change in the attacking half."""
+        try:
+            ball_pos = frame_data.get('ball_position')
+            timestamp = frame_data.get('timestamp', 0.0)
+
+            if not ball_pos:
+                return None
+
+            new_team = self.possession_team
+            prev_team = self._prev_possession_team
+
+            if new_team is None or prev_team is None or new_team == prev_team:
+                return None
+
+            bx = ball_pos[0]
+
+            # Determine attacking half based on team centroid position
+            team_center = self.team_centers.get(new_team)
+            if team_center is not None:
+                in_attacking_half = (
+                    (team_center[0] < self.HALF_LENGTH and bx > self.HALF_LENGTH) or
+                    (team_center[0] >= self.HALF_LENGTH and bx < self.HALF_LENGTH)
+                )
+            else:
+                in_attacking_half = bx > self.HALF_LENGTH or bx < self.HALF_LENGTH
+
+            if not in_attacking_half:
+                return None
+
+            return {
+                'type': 'high_regain',
+                'timestamp': timestamp,
+                'position': ball_pos,
+                'team': new_team,
+                'confidence': 0.8,
+                'zone': 'attacking_half',
+            }
+
+        except Exception as e:
+            logger.error(f"High regain detection error: {e}")
+            return None
+
+    def _detect_line_break(self, frame_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Detect line break: ball moves past the defending team's backline."""
+        try:
+            ball_pos = frame_data.get('ball_position')
+            timestamp = frame_data.get('timestamp', 0.0)
+
+            if not ball_pos or not self.last_ball_position:
+                return None
+
+            # Determine defending team
+            defending_team = self._get_non_possessing_team()
+            if defending_team is None or defending_team not in self.team_clusters:
+                return None
+
+            defending_positions = self.team_clusters[defending_team]
+            if len(defending_positions) < 3:
+                return None
+
+            # Backline = average x of the 3 deepest defenders
+            x_coords = defending_positions[:, 0]
+            sorted_x = np.sort(x_coords)
+
+            # "Deepest" depends on which side the defending team defends
+            defending_center = self.team_centers.get(defending_team)
+            if defending_center is not None and defending_center[0] < self.HALF_LENGTH:
+                backline_x = float(np.mean(sorted_x[:3]))
+                ball_crossed = (
+                    self.last_ball_position[0] >= backline_x and
+                    ball_pos[0] < backline_x
+                )
+            else:
+                backline_x = float(np.mean(sorted_x[-3:]))
+                ball_crossed = (
+                    self.last_ball_position[0] <= backline_x and
+                    ball_pos[0] > backline_x
+                )
+
+            self._last_backline_x = backline_x
+
+            if not ball_crossed:
+                return None
+
+            return {
+                'type': 'line_break',
+                'timestamp': timestamp,
+                'position': ball_pos,
+                'confidence': 0.75,
+                'defensive_line': backline_x,
+            }
+
+        except Exception as e:
+            logger.error(f"Line break detection error: {e}")
+            return None
+
+    def _detect_overload(self, frame_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Detect overload: one team has >= 3 more players in a zone than the opponent."""
+        try:
+            player_positions = frame_data.get('player_positions', [])
+            timestamp = frame_data.get('timestamp', 0.0)
+
+            if len(self.team_clusters) < 2:
+                return None
+
+            team_ids = list(self.team_clusters.keys())[:2]
+
+            zone_cols = 3
+            zone_rows = 2
+            col_width = self.FIELD_LENGTH / zone_cols
+            row_height = self.FIELD_WIDTH / zone_rows
+
+            zone_names = [
+                ['def_left', 'mid_left', 'att_left'],
+                ['def_right', 'mid_right', 'att_right'],
+            ]
+
+            for row in range(zone_rows):
+                for col in range(zone_cols):
+                    x_min = col * col_width
+                    x_max = (col + 1) * col_width
+                    y_min = row * row_height
+                    y_max = (row + 1) * row_height
+
+                    zone_center = ((x_min + x_max) / 2, (y_min + y_max) / 2)
+                    zone_name = zone_names[row][col]
+
+                    counts = {}
+                    for tid in team_ids:
+                        positions = self.team_clusters[tid]
+                        if len(positions) == 0:
+                            counts[tid] = 0
+                            continue
+                        in_zone = (
+                            (positions[:, 0] >= x_min) & (positions[:, 0] < x_max) &
+                            (positions[:, 1] >= y_min) & (positions[:, 1] < y_max)
+                        )
+                        counts[tid] = int(np.sum(in_zone))
+
+                    diff = counts[team_ids[0]] - counts[team_ids[1]]
+                    if abs(diff) >= 3:
+                        overloading_team = team_ids[0] if diff > 0 else team_ids[1]
+                        return {
+                            'type': 'overload',
+                            'timestamp': timestamp,
+                            'position': zone_center,
+                            'team': overloading_team,
+                            'confidence': 0.7,
+                            'zone_id': zone_name,
+                            'advantage': abs(diff),
+                        }
+
+            return None
+
+        except Exception as e:
+            logger.error(f"Overload detection error: {e}")
+            return None
+
+    def _detect_switch_of_play(self, frame_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Detect switch of play: ball moves > 30 m laterally within last 5 positions."""
+        try:
+            ball_pos = frame_data.get('ball_position')
+            timestamp = frame_data.get('timestamp', 0.0)
+
+            if not ball_pos or len(self._ball_y_history) < 5:
+                return None
+
+            history = list(self._ball_y_history)
+            current_y = ball_pos[1]
+            y_from_5_ago = history[-5]
+
+            distance = abs(current_y - y_from_5_ago)
+
+            if distance > 30.0:
+                return {
+                    'type': 'switch_of_play',
+                    'timestamp': timestamp,
+                    'position': ball_pos,
+                    'confidence': 0.8,
+                    'lateral_distance': float(distance),
+                }
+
+            return None
+
+        except Exception as e:
+            logger.error(f"Switch of play detection error: {e}")
             return None
 
     def get_event_summary(self, last_n_events: int = 10) -> Dict[str, Any]:

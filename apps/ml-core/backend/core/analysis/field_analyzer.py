@@ -38,6 +38,7 @@ class FieldAnalyzer:
         self.field_dimensions = (105.0, 68.0)
         self.calibration: Optional[FieldCalibration] = None
         self._calibration_cache = {}
+        self.last_frame_shape: Optional[Tuple[int, int]] = None
         
         # Strategies
         self.strategies = [
@@ -58,6 +59,7 @@ class FieldAnalyzer:
             
             self.detection_attempts += 1
             height, width = frame.shape[:2]
+            self.last_frame_shape = (height, width)
             
             # Try strategies in order
             for name, strategy in self.strategies:
@@ -169,3 +171,116 @@ class FieldAnalyzer:
             pixel_point = cv2.perspectiveTransform(point, inv_h)
             return (float(pixel_point[0][0][0]), float(pixel_point[0][0][1]))
          except Exception: return None
+
+    def batch_pixel_to_field(
+        self, pixel_points: List[Tuple[float, float]]
+    ) -> Optional[List[Tuple[float, float]]]:
+        """Transform multiple pixel coordinates to field coordinates in one matrix op."""
+        if not pixel_points:
+            return []
+        try:
+            pts = np.array(pixel_points, dtype=np.float32).reshape(-1, 1, 2)
+
+            if self.homography_matrix is not None:
+                transformed = cv2.perspectiveTransform(pts, self.homography_matrix)
+            elif self.last_frame_shape is not None:
+                h, w = self.last_frame_shape
+                scale_x = self.field_dimensions[0] / w
+                scale_y = self.field_dimensions[1] / h
+                transformed = pts.copy()
+                transformed[:, :, 0] *= scale_x
+                transformed[:, :, 1] *= scale_y
+            else:
+                return None
+
+            return [
+                (float(p[0][0]), float(p[0][1])) for p in transformed
+            ]
+        except Exception as e:
+            logger.error(f"Batch pixel-to-field transform error: {e}")
+            return None
+
+    def normalize_positions(
+        self, pixel_positions: List[Tuple[float, float]]
+    ) -> Optional[List[Tuple[float, float]]]:
+        """Normalize pixel positions to field coordinates (0-105 x 0-68 m).
+
+        Uses the homography matrix when available, otherwise falls back to
+        linear scaling based on the last observed frame dimensions.
+        """
+        if not pixel_positions:
+            return []
+        try:
+            pts = np.array(pixel_positions, dtype=np.float32).reshape(-1, 1, 2)
+
+            if self.homography_matrix is not None:
+                transformed = cv2.perspectiveTransform(pts, self.homography_matrix)
+            elif self.last_frame_shape is not None:
+                h, w = self.last_frame_shape
+                scale_x = self.field_dimensions[0] / w
+                scale_y = self.field_dimensions[1] / h
+                transformed = pts.copy()
+                transformed[:, :, 0] *= scale_x
+                transformed[:, :, 1] *= scale_y
+            else:
+                logger.warning("No homography and no frame shape for fallback scaling")
+                return None
+
+            result = []
+            for p in transformed:
+                x = float(np.clip(p[0][0], 0.0, self.field_dimensions[0]))
+                y = float(np.clip(p[0][1], 0.0, self.field_dimensions[1]))
+                result.append((x, y))
+            return result
+        except Exception as e:
+            logger.error(f"Position normalization error: {e}")
+            return None
+
+    def normalize_position_01(
+        self, pixel_point: Tuple[float, float]
+    ) -> Optional[Tuple[float, float]]:
+        """Return field coordinates normalized to the 0-1 range."""
+        try:
+            field = self.pixel_to_field_coords(pixel_point)
+
+            if field is None and self.last_frame_shape is not None:
+                h, w = self.last_frame_shape
+                field = (
+                    pixel_point[0] * self.field_dimensions[0] / w,
+                    pixel_point[1] * self.field_dimensions[1] / h,
+                )
+            if field is None:
+                return None
+
+            return (
+                float(np.clip(field[0] / self.field_dimensions[0], 0.0, 1.0)),
+                float(np.clip(field[1] / self.field_dimensions[1], 0.0, 1.0)),
+            )
+        except Exception as e:
+            logger.error(f"Unit-scale normalization error: {e}")
+            return None
+
+    def get_calibration_status(self) -> Dict[str, Any]:
+        """Return current calibration diagnostics."""
+        try:
+            if self.calibration is not None:
+                return {
+                    "calibrated": True,
+                    "confidence": self.calibration.confidence,
+                    "method": self.calibration.calibration_method,
+                    "field_dimensions": self.field_dimensions,
+                }
+            return {
+                "calibrated": False,
+                "confidence": 0.0,
+                "method": None,
+                "field_dimensions": self.field_dimensions,
+            }
+        except Exception as e:
+            logger.error(f"Calibration status error: {e}")
+            return {
+                "calibrated": False,
+                "confidence": 0.0,
+                "method": None,
+                "field_dimensions": self.field_dimensions,
+            }
