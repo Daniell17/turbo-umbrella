@@ -8,6 +8,8 @@ import { AppService } from './app.service';
 import { AuthModule } from './modules/auth/auth.module';
 import { TeamsModule } from './modules/teams/teams.module';
 import { FootballModule } from './modules/football/football.module';
+import { UnderstatModule } from './modules/understat/understat.module';
+import { QStashModule } from './modules/qstash/qstash.module';
 import { SearchModule } from './modules/search/search.module';
 import { PlayersModule } from './modules/players/players.module';
 import { AnalysisModule } from './modules/analysis/analysis.module';
@@ -53,44 +55,47 @@ import { resolve } from 'path';
       imports: [ConfigModule],
       inject: [ConfigService],
       useFactory: async (configService: ConfigService) => {
+        const redisUrl =
+          configService.get<string>('redis.url') || process.env.REDIS_URL;
         const redisHost =
           configService.get<string>('redis.host') ||
           process.env.REDIS_HOST ||
           'localhost';
         const redisPort =
           configService.get<number>('redis.port') ||
-          parseInt(process.env.REDIS_PORT || '6379');
+          parseInt(process.env.REDIS_PORT || '6379', 10);
         const redisPassword =
           configService.get<string>('redis.password') ||
           process.env.REDIS_PASSWORD;
         const redisDb =
           configService.get<number>('redis.db') ||
-          parseInt(process.env.REDIS_DB || '0');
+          parseInt(process.env.REDIS_DB || '0', 10);
 
-        // Try Redis first, fallback to in-memory
         try {
-          const store = await redisStore({
-            socket: {
-              host: redisHost,
-              port: redisPort,
-            },
-            password: redisPassword || undefined,
-            database: redisDb,
-          });
+          const store = await redisStore(
+            redisUrl
+              ? { url: redisUrl }
+              : {
+                  socket: {
+                    host: redisHost,
+                    port: redisPort,
+                  },
+                  password: redisPassword || undefined,
+                  database: redisDb,
+                },
+          );
 
-          // Redis connected successfully
           return {
             store: store as any,
-            ttl: 300000, // 5 minutes in milliseconds
+            ttl: 300000,
           };
         } catch (error) {
           const logger = new Logger('CacheModule');
           logger.warn(
             `Redis connection failed, using in-memory cache: ${error instanceof Error ? error.message : 'Unknown error'}`,
           );
-          // Return in-memory cache configuration (default behavior)
           return {
-            ttl: 300000, // 5 minutes in milliseconds
+            ttl: 300000,
           };
         }
       },
@@ -99,6 +104,8 @@ import { resolve } from 'path';
     AuthModule,
     TeamsModule,
     FootballModule,
+    QStashModule,
+    UnderstatModule,
     SearchModule,
     PlayersModule,
     AnalysisModule,

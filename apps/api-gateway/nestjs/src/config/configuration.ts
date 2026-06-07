@@ -19,12 +19,19 @@ export const configuration = () => ({
     url: process.env.DATABASE_URL,
   },
 
-  // Redis configuration
+  // Redis configuration (local TCP or Upstash rediss:// URL)
   redis: {
+    url: process.env.REDIS_URL,
     host: process.env.REDIS_HOST || 'localhost',
     port: parseInt(process.env.REDIS_PORT, 10) || 6379,
     password: process.env.REDIS_PASSWORD || undefined,
     db: parseInt(process.env.REDIS_DB, 10) || 0,
+  },
+
+  // Upstash Redis REST (optional — used when REDIS_URL is not set)
+  upstashRedis: {
+    restUrl: process.env.UPSTASH_REDIS_REST_URL,
+    restToken: process.env.UPSTASH_REDIS_REST_TOKEN,
   },
 
   // JWT configuration
@@ -70,5 +77,33 @@ export const configuration = () => ({
     baseUrl: process.env.FOOTBALL_DATA_BASE_URL || 'https://api.football-data.org/v4',
     apiKey: process.env.FOOTBALL_DATA_API_KEY,
     timeout: parseInt(process.env.FOOTBALL_DATA_TIMEOUT, 10) || 10000,
+    competitions: process.env.FOOTBALL_DATA_COMPETITIONS || 'PL,PD,BL1,SA,FL1',
+  },
+
+  // Understat xG scraper (Puppeteer) — https://understat.com
+  understat: {
+    enabled: process.env.UNDERSTAT_ENABLED !== 'false',
+    headless: process.env.UNDERSTAT_HEADLESS !== 'false',
+    timeoutMs: parseInt(process.env.UNDERSTAT_TIMEOUT_MS, 10) || 45000,
+    season: process.env.UNDERSTAT_SEASON
+      ? parseInt(process.env.UNDERSTAT_SEASON, 10)
+      : undefined,
+    cacheTtlSeconds: parseInt(process.env.UNDERSTAT_CACHE_TTL_SECONDS, 10) || 21600,
+  },
+
+  // Upstash QStash — async Understat scraper jobs
+  qstash: {
+    enabled: process.env.QSTASH_ENABLED !== 'false',
+    url: process.env.QSTASH_URL || 'https://qstash.upstash.io',
+    token: process.env.QSTASH_TOKEN,
+    callbackBaseUrl: process.env.QSTASH_CALLBACK_BASE_URL || process.env.PUBLIC_API_URL,
+    currentSigningKey: process.env.QSTASH_CURRENT_SIGNING_KEY,
+    nextSigningKey: process.env.QSTASH_NEXT_SIGNING_KEY,
+    verifySignature: process.env.QSTASH_VERIFY_SIGNATURE !== 'false',
+    defaultRetries: parseInt(process.env.QSTASH_RETRIES, 10) || 3,
+    leagueStaggerSeconds:
+      parseInt(process.env.UNDERSTAT_QSTASH_LEAGUE_STAGGER_SECONDS, 10) || 120,
+    defaultCron: process.env.UNDERSTAT_QSTASH_CRON,
+    scheduleOnBoot: process.env.QSTASH_SCHEDULE_ON_BOOT !== 'false',
   },
 });

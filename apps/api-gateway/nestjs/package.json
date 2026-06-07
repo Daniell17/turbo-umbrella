@@ -15,7 +15,7 @@
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:debug": "nest start --debug --watch",
-    "start:prod": "node dist/main",
+    "start:prod": "node dist/src/main",
     "lint": "eslint \"{src,apps,libs,test}/**/*.ts\" --fix",
     "test": "jest",
     "test:watch": "jest --watch",
@@ -27,7 +27,9 @@
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",
     "prisma:studio": "prisma studio",
-    "prisma:seed": "ts-node prisma/seed.ts"
+    "prisma:seed": "ts-node prisma/seed.ts",
+    "setup:qstash": "node scripts/setup-upstash-qstash.mjs",
+    "scrape:understat": "node scripts/scrape-understat.mjs"
   },
   "dependencies": {
     "@nestjs/axios": "^3.0.1",
@@ -43,6 +45,7 @@
     "@nestjs/throttler": "^5.0.1",
     "@nestjs/websockets": "^10.2.8",
     "@prisma/client": "^5.7.1",
+    "@upstash/qstash": "^2.11.0",
     "axios": "^1.6.2",
     "bcryptjs": "^3.0.2",
     "cache-manager": "^5.2.4",
@@ -58,6 +61,7 @@
     "passport-local": "^1.0.0",
     "pdfkit": "^0.17.2",
     "pg": "^8.16.3",
+    "puppeteer": "^25.0.4",
     "redis": "^4.6.11",
     "reflect-metadata": "^0.1.13",
     "rxjs": "^7.8.2",
