@@ -1,235 +1,158 @@
-# 🏈 Football Tactical Analysis Platform - Backend Architecture
+# Backend Architecture
 
-## 📁 Project Structure
+The turbo-umbrella monorepo hosts a **hybrid NestJS + Python** football analysis platform. The NestJS API gateway (`apps/api-gateway/nestjs`) is the public entry point; the Python ML core (`apps/ml-core`) handles video analysis and heavy computation.
+
+## Repository layout
 
 ```
 turbo-umbrella/
-├── nestjs/                    # NestJS API Gateway (TypeScript)
-│   ├── src/
-│   │   ├── modules/
-│   │   │   ├── auth/          # Authentication & User Management
-│   │   │   ├── teams/         # Team & Player Management
-│   │   │   ├── analysis/      # Analysis Management
-│   │   │   ├── websocket/     # Real-time Features
-│   │   │   └── upload/        # File Upload Management
-│   │   ├── common/
-│   │   │   ├── entities/      # TypeORM Database Entities
-│   │   │   ├── python-api/    # Python API Integration
-│   │   │   └── utilities/     # Shared Utilities
-│   │   └── config/            # Configuration Management
-│   └── package.json
-├── backend/                   # Python ML Services (FastAPI)
-│   ├── api/
-│   │   └── ml_routes.py       # ML Analysis Endpoints
-│   ├── core/
-│   │   ├── ml/
-│   │   │   └── simple_analysis_service.py  # ML Analysis Service
-│   │   ├── analysis/          # Analysis Modules (Future)
-│   │   ├── detection/         # Object Detection (Future)
-│   │   ├── tracking/          # Player Tracking (Future)
-│   │   └── simulation/        # Simulation Engine (Future)
-│   ├── database/
-│   │   ├── models.py          # SQLAlchemy Models
-│   │   └── database.py        # Database Connection
-│   ├── config/
-│   │   └── settings.py        # Configuration Settings
-│   └── utils/
-│       ├── helpers.py         # Utility Functions
-│       └── constants.py       # Application Constants
+├── apps/
+│   ├── api-gateway/nestjs/     # NestJS API gateway (TypeScript, Prisma, port 3001 dev)
+│   └── ml-core/backend/      # FastAPI ML services (Python, port 8000)
+├── infrastructure/
+│   └── docker-compose.yml      # Local Postgres, Redis, services
 └── docs/
-    ├── COMPLETE_API_DOCUMENTATION.md
     └── BACKEND_ARCHITECTURE.md
 ```
 
-## 🏗️ Architecture Overview
+## NestJS gateway structure
 
-### **Hybrid Architecture Design**
-
-The platform uses a **hybrid architecture** that separates concerns based on the type of processing:
-
-#### **NestJS (TypeScript) - API Gateway & Business Logic**
-- **Purpose**: User management, authentication, real-time features, API orchestration
-- **Port**: 3000
-- **Database**: PostgreSQL with TypeORM
-- **Features**:
-  - JWT Authentication & Authorization
-  - User Profile Management
-  - Team & Player Management
-  - Real-time WebSocket connections
-  - File upload handling
-  - API rate limiting & security
-
-#### **Python (FastAPI) - Machine Learning & Data Processing**
-- **Purpose**: Video analysis, tactical insights, ML processing
-- **Port**: 8000
-- **Database**: PostgreSQL with SQLAlchemy
-- **Features**:
-  - Video analysis pipeline
-  - Tactical insights generation
-  - Performance predictions
-  - Analysis comparisons
-  - ML model management
-
-## 🔄 Service Communication
-
-### **API Gateway Pattern**
 ```
-Frontend → NestJS (Port 3000) → Python ML (Port 8000)
-                ↓
-           PostgreSQL Database
+apps/api-gateway/nestjs/src/
+├── app.module.ts               # Root: config, Prisma, cache, DomainsModule
+├── domains/                    # Domain-oriented feature bundles
+│   ├── domains.module.ts       # Aggregates all domain + feature modules
+│   ├── intelligence/           # DNA, simulator, archive, predictions (ML proxy)
+│   └── stats-warehouse/        # Unified stats ingestion + warehouse repos
+│       ├── stats.controller.ts # /stats — sync, jobs, status
+│       ├── scraper.registry.ts # Pluggable scraper adapters
+│       └── repositories/       # Prisma warehouse writes
+├── modules/                    # Feature modules (controllers + services)
+│   ├── analysis/               # Video upload + analysis-results proxy
+│   ├── auth/                   # JWT authentication
+│   ├── ingestion/              # Multi-source orchestrator (no HTTP controller)
+│   ├── understat/              # Understat xG scraper + QStash enqueue API
+│   ├── fbref/                  # FBref HTML scraper
+│   ├── football/               # Football-Data.org API client
+│   ├── ml-proxy/               # HTTP client to Python ML API (service only)
+│   ├── qstash/                 # Upstash QStash publish + webhook verification
+│   ├── recruitment/            # Recruitment workflows
+│   ├── scouting/               # Scouting reports
+│   ├── training/               # Training drills
+│   └── websocket/              # Real-time analysis events
+├── shared/
+│   ├── config/leagues.config.ts
+│   └── integrations/python-client/
+└── common/
+    ├── prisma/
+    └── scraper/                # Shared HTTP + file-cache utilities
 ```
 
-### **Request Flow**
-1. **Frontend** sends requests to NestJS API Gateway
-2. **NestJS** handles authentication, validation, and business logic
-3. **NestJS** forwards ML requests to Python services
-4. **Python** processes ML tasks and returns results
-5. **NestJS** aggregates responses and sends to frontend
+## Request flow
 
-## 🗄️ Database Design
-
-### **Entity Relationships**
 ```
-User (1) ←→ (1) UserPreferences
-User (1) ←→ (1) UserSettings
-User (1) ←→ (N) Team
-User (1) ←→ (N) Analysis
-Team (1) ←→ (N) Player
-Team (1) ←→ (N) Analysis
-Analysis (1) ←→ (N) AnalysisCollaborator
-Analysis (1) ←→ (N) AnalysisComment
-User (1) ←→ (N) Notification
+Frontend / QStash
+       │
+       ▼
+┌──────────────────┐     HTTP      ┌──────────────────┐
+│  NestJS Gateway  │ ────────────► │  Python ML Core  │
+│  (api/v1)        │               │  (FastAPI :8000) │
+└────────┬─────────┘               └──────────────────┘
+         │
+         ├──► PostgreSQL (Prisma) — users, analyses, stats warehouse
+         └──► Redis (cache-manager) — API + scraper response cache
 ```
 
-### **Key Tables**
-- **users**: User accounts and profiles
-- **teams**: Football teams and metadata
-- **players**: Player information and statistics
-- **analyses**: Video analysis results and metadata
-- **notifications**: User notifications and alerts
+- **Authenticated REST**: JWT via `auth` module; analysis results proxied through `MlProxyService` → Python.
+- **Scraper sync**: synchronous via `POST /stats/sync` or async via QStash → `POST /stats/jobs/run`.
+- **Understat convenience API**: `POST /understat/jobs/enqueue/*` publishes to the same `/stats/jobs/run` webhook.
 
-## 🚀 Getting Started
+## Stats warehouse & ingestion
 
-### **Prerequisites**
-- Node.js 18+ and Yarn
-- Python 3.8+
-- PostgreSQL 13+
-- Redis (optional, for caching)
+The **stats warehouse** domain centralizes external football data:
 
-### **Installation**
+| Source | Module | Transport |
+|--------|--------|-----------|
+| Understat (xG) | `understat` | Puppeteer (single browser session per league) |
+| FBref | `fbref` | HTTP + HTML parse |
+| Football-Data.org | `football` / `ingestion` | REST API |
+| SofaScore | `stats-warehouse` adapter | HTTP scraper |
+| Transfermarkt | `stats-warehouse` adapter | HTTP scraper |
 
-#### **NestJS Setup**
+`IngestionOrchestratorService` coordinates sync across sources and records runs in `ScraperRunService`. `StatsController` (`/stats`) is the single HTTP surface for status, manual sync, and QStash job management.
+
+### QStash job model
+
+All async scraper jobs use **one webhook**: `POST /api/v1/stats/jobs/run` (QStash signature required).
+
+```json
+{ "type": "sync-source", "source": "understat", "slug": "EPL", "season": 2025 }
+{ "type": "sync-source", "source": "all", "season": 2025 }
+{ "type": "sync-all", "source": "all" }
+```
+
+- `source: understat` + optional `slug` → sync one league or all top-5.
+- `source: all` → run all enabled sources sequentially.
+- Understat enqueue endpoints (`/understat/jobs/enqueue/*`) publish to this path; they do not define a separate webhook.
+
+## Intelligence domain
+
+`IntelligenceModule` bundles tactical features that delegate to Python:
+
+- **DNA** — team tactical DNA profiles
+- **Simulator** — match/tactical simulations
+- **Archive** — historical analysis storage
+- **Predictions** — performance forecasting
+- **MlProxyService** — shared HTTP client (no standalone controller; routes live on `analysis` and `analysis-results` controllers)
+
+## Python ML core
+
+```
+apps/ml-core/backend/
+├── api/
+│   ├── main.py
+│   └── routers/        # analysis, dna, simulator, archive, export
+└── core/analysis/      # pass network, xG estimator, positioning, insights
+```
+
+NestJS calls Python via `PYTHON_API_URL` using `PythonClientService` and `MlProxyService`.
+
+## Configuration
+
+See `apps/api-gateway/nestjs/env.example`. Key groups:
+
+- **Database**: `DATABASE_URL`
+- **Python**: `PYTHON_API_URL`, `PYTHON_API_TIMEOUT`
+- **Redis**: `REDIS_URL` or `REDIS_HOST`/`REDIS_PORT`
+- **Scrapers**: `UNDERSTAT_*`, `FBREF_*`, `FOOTBALL_DATA_API_KEY`
+- **Ingestion**: `INGESTION_ENABLED`, `INGESTION_QSTASH_CRON`
+- **QStash**: `QSTASH_TOKEN`, `QSTASH_CALLBACK_BASE_URL`, signing keys
+
+## Local development
+
 ```bash
-cd nestjs
-yarn install
-yarn build
-yarn start:dev
-```
+# API gateway
+cd apps/api-gateway/nestjs
+cp env.example .env
+npm install
+npm run start:dev
 
-#### **Python Setup**
-```bash
-cd backend
+# Python ML (separate terminal)
+cd apps/ml-core/backend
 pip install -r requirements.txt
 uvicorn api.main:app --reload --port 8000
 ```
 
-### **Environment Variables**
-Create `.env` files in both `nestjs/` and `backend/` directories:
+Swagger: `http://localhost:3001/api/docs` (set `PORT=3001` in `.env` for local dev)
 
-#### **NestJS (.env)**
-```env
-DATABASE_HOST=localhost
-DATABASE_PORT=5432
-DATABASE_USERNAME=postgres
-DATABASE_PASSWORD=password
-DATABASE_NAME=football_analysis
-JWT_SECRET=your-secret-key
-JWT_EXPIRES_IN=30m
-REDIS_HOST=localhost
-REDIS_PORT=6379
-```
+## Related docs
 
-#### **Python (.env)**
-```env
-DATABASE_URL=postgresql://postgres:password@localhost:5432/football_analysis
-PYTHON_API_URL=http://localhost:8000
-```
+- [FRONTEND_INTEGRATION.md](./FRONTEND_INTEGRATION.md) — port matrix, route map, auth
+- [SCRAPER_OPS.md](./SCRAPER_OPS.md) — sync commands, FBref cookies, rate limits
 
-## 📡 API Endpoints
+## Design principles
 
-### **Authentication (NestJS)**
-- `POST /api/auth/register` - User registration
-- `POST /api/auth/login` - User login
-- `POST /api/auth/refresh` - Refresh token
-- `GET /api/auth/profile` - Get user profile
-- `PUT /api/auth/profile` - Update profile
-
-### **Team Management (NestJS)**
-- `GET /api/teams` - List teams
-- `POST /api/teams` - Create team
-- `GET /api/teams/{id}` - Get team details
-- `PUT /api/teams/{id}` - Update team
-- `DELETE /api/teams/{id}` - Delete team
-
-### **ML Analysis (Python)**
-- `POST /api/ml/analyze/video` - Start video analysis
-- `GET /api/ml/analyze/{id}/status` - Get analysis status
-- `GET /api/ml/analyze/{id}/results` - Get analysis results
-- `POST /api/ml/compare/analyses` - Compare analyses
-- `POST /api/ml/predict/performance` - Predict performance
-
-## 🔧 Development
-
-### **Code Organization**
-- **Modular Design**: Each feature is in its own module
-- **Dependency Injection**: Services are injected where needed
-- **Type Safety**: Full TypeScript support in NestJS
-- **Validation**: Request/response validation with DTOs
-
-### **Testing Strategy**
-- **Unit Tests**: Individual service testing
-- **Integration Tests**: API endpoint testing
-- **E2E Tests**: Full workflow testing
-
-### **Deployment**
-- **Docker**: Containerized deployment
-- **Kubernetes**: Scalable container orchestration
-- **CI/CD**: Automated testing and deployment
-
-## 📊 Performance Considerations
-
-### **Caching Strategy**
-- **Redis**: Session storage and API response caching
-- **Database**: Query result caching
-- **CDN**: Static asset delivery
-
-### **Scalability**
-- **Horizontal Scaling**: Multiple service instances
-- **Load Balancing**: Request distribution
-- **Database Optimization**: Indexing and query optimization
-
-## 🔒 Security
-
-### **Authentication & Authorization**
-- **JWT Tokens**: Stateless authentication
-- **Role-based Access**: User permission levels
-- **Rate Limiting**: API abuse prevention
-
-### **Data Protection**
-- **Input Validation**: Request sanitization
-- **SQL Injection Prevention**: Parameterized queries
-- **CORS Configuration**: Cross-origin request control
-
-## 📈 Monitoring & Logging
-
-### **Application Monitoring**
-- **Health Checks**: Service status monitoring
-- **Performance Metrics**: Response time tracking
-- **Error Tracking**: Exception monitoring
-
-### **Logging Strategy**
-- **Structured Logging**: JSON formatted logs
-- **Log Levels**: Debug, Info, Warn, Error
-- **Centralized Logging**: Log aggregation and analysis
-
-This architecture provides a solid foundation for the Football Tactical Analysis Platform, with clear separation of concerns and scalability in mind.
+1. **Single QStash webhook** — `/stats/jobs/run` handles all async ingestion; no duplicate `/ingestion/jobs/run` or `/understat/jobs/run` callbacks.
+2. **Domain modules** — warehouse + intelligence grouped under `src/domains/`; HTTP controllers only where needed.
+3. **Service-only proxies** — `MlProxyService` is exported, not a freestanding controller tree.
+4. **Scraper efficiency** — one Puppeteer session per Understat league page load captures both league and player payloads.

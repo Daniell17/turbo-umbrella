@@ -115,8 +115,8 @@ const callbackBase =
   updates.QSTASH_CALLBACK_BASE_URL || process.env.QSTASH_CALLBACK_BASE_URL;
 
 if (callbackBase) {
-  const destination = `${callbackBase.replace(/\/$/, '')}/understat/jobs/run`;
-  const cron = updates.UNDERSTAT_QSTASH_CRON;
+  const destination = `${callbackBase.replace(/\/$/, '')}/stats/jobs/run`;
+  const cron = updates.INGESTION_QSTASH_CRON ?? updates.UNDERSTAT_QSTASH_CRON ?? '0 4 * * *';
   const existing = await client.schedules.list();
   for (const schedule of existing.filter((s) => s.destination === destination)) {
     await client.schedules.delete(schedule.scheduleId);
@@ -125,9 +125,9 @@ if (callbackBase) {
   const created = await client.schedules.create({
     destination,
     cron,
-    body: JSON.stringify({ type: 'sync-all' }),
+    body: JSON.stringify({ type: 'sync-all', source: 'all' }),
   });
-  console.log(`Created daily Understat schedule ${created.scheduleId} (${cron})`);
+  console.log(`Created daily ingestion schedule ${created.scheduleId} (${cron})`);
   console.log('Destination:', destination);
 } else {
   console.log('Skipped schedule creation — no callback URL yet.');

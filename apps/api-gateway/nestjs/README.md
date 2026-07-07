@@ -1,311 +1,105 @@
-# Football Tactical Analysis Gateway (NestJS)
+# Football Analysis API Gateway (NestJS)
 
-This is the NestJS API Gateway for the Football Tactical Analysis System. It serves as the main entry point for frontend applications and provides real-time communication, authentication, and orchestration between different services.
+NestJS API gateway for the turbo-umbrella platform. Handles authentication, stats ingestion, video analysis orchestration, and proxies ML workloads to the Python core.
 
-## 🏗️ Architecture
+See [docs/BACKEND_ARCHITECTURE.md](../../../docs/BACKEND_ARCHITECTURE.md) for the full system design.
 
-```
-┌─────────────────┐    ┌─────────────────┐
-│   Frontend      │    │   NestJS API    │
-│   (React/Vue)   │◄──►│   Gateway       │
-│   Port: 3000    │    │   Port: 3000    │
-└─────────────────┘    └─────────────────┘
-                                │
-                                ▼
-                       ┌─────────────────┐
-                       │  Python ML API  │
-                       │  (FastAPI)      │
-                       │  Port: 8000     │
-                       └─────────────────┘
-                                │
-                                ▼
-                       ┌─────────────────┐
-                       │     Redis       │
-                       │  (Cache/Queue)  │
-                       │  Port: 6379     │
-                       └─────────────────┘
-```
-
-## 🚀 Features
-
-- **API Gateway**: Centralized entry point for all API requests
-- **Real-time Communication**: WebSocket support for live updates
-- **Authentication & Authorization**: JWT-based auth system
-- **File Upload**: Handle video uploads and file management
-- **Caching**: Redis-based caching for improved performance
-- **Rate Limiting**: Protect APIs from abuse
-- **Swagger Documentation**: Auto-generated API docs
-- **Health Monitoring**: Service health checks and monitoring
-
-## 📋 Prerequisites
-
-- Node.js (v18 or higher)
-- yarn (recommended) or npm
-- Redis server
-- Python API running on port 8000
-
-## 🛠️ Installation
-
-1. **Install dependencies**:
-   ```bash
-   cd nestjs
-   yarn install
-   ```
-
-2. **Environment setup**:
-   ```bash
-   cp env.example .env
-   # Edit .env with your configuration
-   ```
-
-3. **Start Redis** (if not already running):
-   ```bash
-   # On macOS with Homebrew
-   brew services start redis
-   
-   # On Ubuntu/Debian
-   sudo systemctl start redis
-   
-   # Using Docker
-   docker run -d -p 6379:6379 redis:alpine
-   ```
-
-## 🚀 Running the Application
-
-### Development Mode
-```bash
-yarn start:dev
-```
-
-### Production Mode
-```bash
-yarn build
-yarn start:prod
-```
-
-### Docker (Optional)
-```bash
-docker build -t football-analysis-gateway .
-docker run -p 3000:3000 football-analysis-gateway
-```
-
-## 📚 API Documentation
-
-Once the application is running, visit:
-- **Swagger UI**: http://localhost:3000/api/docs
-- **Health Check**: http://localhost:3000/health
-
-## 🔧 Configuration
-
-Key environment variables in `.env`:
-
-```env
-# Application
-NODE_ENV=development
-PORT=3000
-API_PREFIX=api/v1
-
-# Python Backend
-PYTHON_API_URL=http://localhost:8000
-PYTHON_API_TIMEOUT=30000
-
-# Redis
-REDIS_HOST=localhost
-REDIS_PORT=6379
-REDIS_PASSWORD=
-REDIS_DB=0
-
-# JWT
-JWT_SECRET=your-super-secret-jwt-key
-JWT_EXPIRES_IN=24h
-
-# CORS
-CORS_ORIGINS=http://localhost:3000,http://localhost:3001,http://localhost:3002
-```
-
-## 📁 Project Structure
+## Architecture (summary)
 
 ```
-nestjs/
-├── src/
-│   ├── modules/
-│   │   ├── analysis/          # Video analysis endpoints
-│   │   ├── dna/               # Tactical DNA analysis
-│   │   ├── simulation/        # Tactical simulations
-│   │   ├── auth/              # Authentication & authorization
-│   │   ├── websocket/         # Real-time communication
-│   │   └── upload/            # File upload handling
-│   ├── common/
-│   │   ├── python-api/        # Python API communication
-│   │   ├── redis/             # Redis service
-│   │   └── logger/            # Logging service
-│   ├── config/
-│   │   └── configuration.ts   # App configuration
-│   ├── app.module.ts          # Main application module
-│   └── main.ts                # Application entry point
-├── package.json
-├── tsconfig.json
-└── README.md
+Frontend / QStash  →  NestJS (api/v1)  →  Python ML (:8000)
+                           │
+                           ├── PostgreSQL (Prisma)
+                           └── Redis (cache)
 ```
 
-## 🔌 API Endpoints
+### Key modules
 
-### Authentication
-- `POST /api/v1/auth/login` - User login
-- `POST /api/v1/auth/register` - User registration
-- `GET /api/v1/auth/profile` - Get user profile
-- `POST /api/v1/auth/validate-token` - Validate JWT token
+| Area | Path | HTTP prefix |
+|------|------|-------------|
+| Stats warehouse & ingestion | `src/domains/stats-warehouse/` | `/stats` |
+| Understat xG | `src/modules/understat/` | `/understat` |
+| Analysis (video + results) | `src/modules/analysis/` | `/analysis`, `/analyses` |
+| Intelligence (DNA, sim, etc.) | `src/domains/intelligence/` | per sub-module |
+| QStash jobs | unified webhook | `POST /stats/jobs/run` |
 
-### Analysis
-- `POST /api/v1/analysis/upload` - Upload video for analysis
-- `GET /api/v1/analysis/list` - List all analyses
-- `GET /api/v1/analysis/:id/status` - Get analysis status
-- `GET /api/v1/analysis/:id/results` - Get analysis results
-- `GET /api/v1/analysis/:id/summary` - Get match summary
-- `GET /api/v1/analysis/:id/insights` - Get tactical insights
-- `GET /api/v1/analysis/:id/metrics` - Get performance metrics
-- `GET /api/v1/analysis/:id/rich-data` - Get comprehensive data
+Understat async jobs (`/understat/jobs/enqueue/*`) publish to the shared `/stats/jobs/run` QStash webhook — there is no separate `/understat/jobs/run` callback.
 
-### DNA Analysis
-- `POST /api/v1/dna/team/:id/analyze` - Start DNA analysis
-- `GET /api/v1/dna/team/:id/dna` - Get team DNA
-- `GET /api/v1/dna/team/:id/summary` - Get DNA summary
+## Prerequisites
 
-### Simulation
-- `POST /api/v1/simulation/start` - Start simulation
-- `GET /api/v1/simulation/:id/status` - Get simulation status
-- `GET /api/v1/simulation/:id/results` - Get simulation results
+- Node.js 18+
+- PostgreSQL
+- Redis (optional; in-memory fallback)
+- Python ML API on port 8000
 
-### Upload
-- `POST /api/v1/upload/file` - Upload file
-
-### WebSocket Events
-- `analysis-started` - Analysis has started
-- `analysis-progress` - Analysis progress update
-- `analysis-completed` - Analysis completed
-- `analysis-error` - Analysis error occurred
-- `dna-analysis-started` - DNA analysis started
-- `dna-analysis-completed` - DNA analysis completed
-- `simulation-started` - Simulation started
-- `simulation-progress` - Simulation progress update
-- `simulation-completed` - Simulation completed
-
-## 🔐 Authentication
-
-The API uses JWT-based authentication. Include the token in the Authorization header:
+## Setup
 
 ```bash
-Authorization: Bearer <your-jwt-token>
+cd apps/api-gateway/nestjs
+cp env.example .env
+npm install
+npx prisma generate
+npm run start:dev
 ```
 
-### Default User (for testing)
-- Email: `admin@football-analysis.com`
-- Password: `admin123`
+The API listens on **port 3001** by default (`PORT` in `.env`) so it does not clash with the Next.js frontend on port 3000.
 
-## 🌐 WebSocket Connection
-
-Connect to the WebSocket server:
-
-```javascript
-const socket = io('http://localhost:3000/analysis');
-
-// Join an analysis room
-socket.emit('join-analysis', { analysisId: 'your-analysis-id' });
-
-// Listen for events
-socket.on('analysis-progress', (data) => {
-  console.log('Progress:', data.progress);
-});
-
-socket.on('analysis-completed', (data) => {
-  console.log('Analysis completed:', data);
-});
-```
-
-## 🧪 Testing
+## Build
 
 ```bash
-# Unit tests
-yarn test
-
-# E2E tests
-yarn test:e2e
-
-# Test coverage
-yarn test:cov
+npm run build
+npm run start:prod
 ```
 
-## 📊 Monitoring
+## API docs
 
-- **Health Check**: `GET /health`
-- **Detailed Health**: `GET /api/v1/health`
-- **Metrics**: Available through WebSocket connections
+- Swagger: http://localhost:3001/api/docs
+- Health: http://localhost:3001/health
 
-## 🚀 Deployment
+## Stats & ingestion endpoints
 
-### Production Checklist
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/stats/status` | Ingestion status + recent runs |
+| GET | `/stats/sources` | Registered data sources |
+| POST | `/stats/sync` | Sync source(s) in-process (JWT) |
+| POST | `/stats/jobs/enqueue` | Queue sync via QStash |
+| POST | `/stats/jobs/enqueue/staggered` | Queue all sources with delays |
+| POST | `/stats/jobs/schedule` | Upsert daily cron schedule |
+| POST | `/stats/sync/schedule` | Alias for jobs schedule (QStash cron) |
+| POST | `/stats/jobs/run` | QStash webhook (signature required) |
+| GET | `/stats/teams/:id` | Team season stats + top players (JWT) |
 
-1. Set `NODE_ENV=production`
-2. Configure production Redis instance
-3. Set secure JWT secret
-4. Configure CORS origins
-5. Set up SSL/TLS certificates
-6. Configure reverse proxy (nginx)
-7. Set up monitoring and logging
+## Understat endpoints
 
-### Docker Deployment
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/understat/leagues` | Top-5 leagues |
+| GET | `/understat/league/:slug` | Cached league bundle |
+| POST | `/understat/sync` | Sync all leagues (`?async=true` for QStash) |
+| POST | `/understat/jobs/enqueue/all` | Staggered QStash enqueue |
 
-```bash
-# Build image
-docker build -t football-analysis-gateway .
+### Scheduled scraper (QStash)
 
-# Run with environment variables
-docker run -d \
-  --name football-gateway \
-  -p 3000:3000 \
-  -e NODE_ENV=production \
-  -e PYTHON_API_URL=http://python-api:8000 \
-  -e REDIS_HOST=redis-server \
-  football-analysis-gateway
+`POST /stats/sync/schedule` (or `POST /stats/jobs/schedule`) registers a recurring QStash job that calls `POST /stats/jobs/run` with `{ "type": "sync-all", "source": "all" }`. Default cron: `0 4 * * *` (04:00 UTC daily). Override with `{ "cron": "0 6 * * 1" }`.
+
+Requires `QSTASH_TOKEN` and `QSTASH_CALLBACK_BASE_URL` (public HTTPS base including `/api/v1`).
+
+## Environment
+
+Copy `env.example` to `.env`. Required for production ingestion:
+
+- `DATABASE_URL`
+- `QSTASH_TOKEN` + `QSTASH_CALLBACK_BASE_URL` (public HTTPS URL including `/api/v1`)
+- `FOOTBALL_DATA_API_KEY` (for Football-Data.org sync)
+
+## Project structure
+
 ```
-
-## 🔧 Development
-
-### Adding New Modules
-
-1. Create module directory in `src/modules/`
-2. Implement service, controller, and DTOs
-3. Add module to `app.module.ts`
-4. Update Swagger tags and documentation
-
-### Code Style
-
-- Use TypeScript strict mode
-- Follow NestJS conventions
-- Add proper error handling
-- Include Swagger documentation
-- Write unit tests for services
-
-## 🤝 Contributing
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Add tests
-5. Submit a pull request
-
-## 📝 License
-
-This project is licensed under the MIT License.
-
-## 🆘 Support
-
-For issues and questions:
-- Check the API documentation at `/api/docs`
-- Review the logs for error details
-- Ensure Python API is running and accessible
-- Verify Redis connection
-
----
-
-**Happy coding!** 🚀⚽
+src/
+├── domains/           # stats-warehouse, intelligence
+├── modules/           # feature modules (auth, analysis, understat, …)
+├── shared/            # python-client, leagues config
+├── common/            # prisma, scraper utilities
+└── config/            # configuration.ts
+```

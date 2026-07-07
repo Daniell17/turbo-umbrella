@@ -14,6 +14,25 @@ import { SearchService } from './search.service';
 export class SearchController {
   constructor(private readonly searchService: SearchService) {}
 
+  @Get()
+  @ApiOperation({ summary: 'Unified search across players, teams, and analyses (Public)' })
+  @ApiQuery({ name: 'q', required: true, type: String, description: 'Search query' })
+  @ApiQuery({ name: 'limit', required: false, type: Number, description: 'Max results per type' })
+  @ApiQuery({
+    name: 'type',
+    required: false,
+    enum: ['players', 'teams', 'analyses'],
+    description: 'Filter results to a single entity type',
+  })
+  @ApiResponse({ status: 200, description: 'Unified search results' })
+  async searchAll(
+    @Query('q') q: string,
+    @Query('limit', new ParseIntPipe({ optional: true })) limit?: number,
+    @Query('type') type?: 'players' | 'teams' | 'analyses',
+  ) {
+    return await this.searchService.searchAll(q, limit ?? 5, type);
+  }
+
   @Get('teams')
   @ApiOperation({ summary: 'Search teams with pagination (Public)' })
   @ApiQuery({ name: 'limit', required: false, type: Number, description: 'Number of results to return' })

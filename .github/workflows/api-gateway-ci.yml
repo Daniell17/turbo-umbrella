@@ -1,0 +1,64 @@
+name: API Gateway CI
+
+on:
+  push:
+    branches: [main, master, develop]
+    paths:
+      - 'apps/api-gateway/nestjs/**'
+      - '.github/workflows/api-gateway-ci.yml'
+  pull_request:
+    paths:
+      - 'apps/api-gateway/nestjs/**'
+      - '.github/workflows/api-gateway-ci.yml'
+
+defaults:
+  run:
+    working-directory: apps/api-gateway/nestjs
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: password
+          POSTGRES_DB: football_analysis
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d football_analysis"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: postgresql://postgres:password@localhost:5432/football_analysis
+      JWT_SECRET: ci-test-secret
+      ML_CORE_URL: http://localhost:8000
+      NODE_ENV: test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: apps/api-gateway/nestjs/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Prisma generate
+        run: npm run prisma:generate
+
+      - name: Build
+        run: npm run build
+
+      - name: E2E smoke
+        run: npm run test:e2e

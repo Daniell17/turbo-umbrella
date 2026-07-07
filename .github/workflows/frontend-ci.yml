@@ -1,0 +1,48 @@
+name: Frontend CI
+
+on:
+  push:
+    branches: [main, master, develop]
+    paths:
+      - '.github/workflows/frontend-ci.yml'
+  pull_request:
+    paths:
+      - '.github/workflows/frontend-ci.yml'
+  workflow_dispatch:
+
+env:
+  FRONTEND_REPO: ${{ github.repository_owner }}/football-analysis-frontend
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout turbo-umbrella
+        uses: actions/checkout@v4
+
+      - name: Checkout frontend
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.FRONTEND_REPO }}
+          path: football-analysis-frontend
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: football-analysis-frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: football-analysis-frontend
+        run: npm ci
+
+      - name: Typecheck
+        working-directory: football-analysis-frontend
+        run: npx tsc --noEmit
+
+      - name: Playwright smoke
+        working-directory: football-analysis-frontend
+        continue-on-error: true
+        run: npx playwright install chromium --with-deps && npm run test:e2e

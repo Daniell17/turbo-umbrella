@@ -5,6 +5,7 @@ import {
   IsUUID,
   IsObject,
   IsArray,
+  ArrayMinSize,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
@@ -19,6 +20,7 @@ export enum ExportFormat {
   JSON = 'json',
   CSV = 'csv',
   PDF = 'pdf',
+  MARKDOWN = 'markdown',
 }
 
 export enum ExportStatus {
@@ -57,6 +59,25 @@ export class CreateExportDto {
   @IsObject()
   @IsOptional()
   parameters?: any;
+}
+
+export enum BulkExportFormat {
+  ZIP = 'zip',
+  MARKDOWN = 'markdown',
+  JSON = 'json',
+  CSV = 'csv',
+}
+
+export class BulkExportAnalysesDto {
+  @ApiProperty({ description: 'Analysis IDs to export', type: [String] })
+  @IsArray()
+  @ArrayMinSize(1)
+  @IsUUID(undefined, { each: true })
+  ids: string[];
+
+  @ApiProperty({ description: 'Bulk export format', enum: BulkExportFormat })
+  @IsEnum(BulkExportFormat)
+  format: BulkExportFormat;
 }
 
 export class ExportQueryDto {

@@ -1,4 +1,4 @@
-import { IsString, IsOptional, IsUUID, IsEnum, IsObject, IsDateString } from 'class-validator';
+import { IsString, IsOptional, IsUUID, IsEnum, IsObject, IsBoolean, IsIn } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export enum NotificationType {
@@ -51,6 +51,53 @@ export class NotificationQueryDto {
   @ApiPropertyOptional({ description: 'Filter unread only' })
   @IsOptional()
   unreadOnly?: boolean = false;
+}
+
+export class NotificationSettingsDto {
+  @ApiPropertyOptional({ description: 'Receive email notifications' })
+  @IsBoolean()
+  @IsOptional()
+  email?: boolean;
+
+  @ApiPropertyOptional({ description: 'Receive push notifications' })
+  @IsBoolean()
+  @IsOptional()
+  push?: boolean;
+
+  @ApiPropertyOptional({ description: 'Notify when analysis completes' })
+  @IsBoolean()
+  @IsOptional()
+  analysisComplete?: boolean;
+
+  @ApiPropertyOptional({ description: 'Notify on collaboration invites' })
+  @IsBoolean()
+  @IsOptional()
+  collaborationInvite?: boolean;
+
+  @ApiPropertyOptional({ description: 'Notify on system updates' })
+  @IsBoolean()
+  @IsOptional()
+  systemUpdates?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Email digest frequency',
+    enum: ['daily', 'weekly', 'off'],
+    default: 'off',
+  })
+  @IsOptional()
+  @IsIn(['daily', 'weekly', 'off'])
+  digestPeriod?: 'daily' | 'weekly' | 'off';
+}
+
+export class DigestPreviewDto {
+  @ApiPropertyOptional({
+    description: 'Digest period',
+    enum: ['daily', 'weekly'],
+    default: 'weekly',
+  })
+  @IsOptional()
+  @IsIn(['daily', 'weekly'])
+  period?: 'daily' | 'weekly' = 'weekly';
 }
 
 export class NotificationResponseDto {

@@ -127,7 +127,7 @@ export class QStashService {
       return explicit.replace(/\/$/, '');
     }
 
-    const port = this.configService.get<number>('port') ?? 3000;
+    const port = this.configService.get<number>('port') ?? 3001;
     const apiPrefix = this.configService.get<string>('apiPrefix') ?? 'api/v1';
     if (this.configService.get<string>('nodeEnv') === 'development') {
       return `http://localhost:${port}/${apiPrefix.replace(/^\//, '')}`;
@@ -178,8 +178,8 @@ export class QStashService {
     await this.receiver.verify({ signature, body, url });
   }
 
-  async upsertUnderstatSchedule(cron: string, body: Record<string, unknown>) {
-    const destination = this.getCallbackUrl('/understat/jobs/run');
+  async upsertSchedule(path: string, cron: string, body: Record<string, unknown>) {
+    const destination = this.getCallbackUrl(path);
     const client = this.getClient();
 
     const existing = await client.schedules.list();

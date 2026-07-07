@@ -64,6 +64,7 @@ export class AuthService {
             analysisComplete: true,
             collaborationInvite: true,
             systemUpdates: false,
+            digestPeriod: 'off',
           },
           accessibilitySettings: {
             highContrast: false,

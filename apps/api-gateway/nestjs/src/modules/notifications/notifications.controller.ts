@@ -2,6 +2,7 @@ import {
   Controller,
   Get,
   Post,
+  Put,
   Delete,
   Param,
   Query,
@@ -24,6 +25,8 @@ import {
   CreateNotificationDto,
   NotificationQueryDto,
   NotificationResponseDto,
+  NotificationSettingsDto,
+  DigestPreviewDto,
 } from './dto/notification.dto';
 
 @ApiTags('Notifications')
@@ -62,6 +65,34 @@ export class NotificationsController {
     return await this.notificationsService.getUnreadCount(req.user.id);
   }
 
+  @Get('settings')
+  @ApiOperation({ summary: 'Get notification channel preferences' })
+  @ApiResponse({ status: 200, description: 'Notification settings retrieved' })
+  async getSettings(@Request() req) {
+    return await this.notificationsService.getSettings(req.user.id);
+  }
+
+  @Post('settings')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Update notification channel preferences' })
+  @ApiResponse({ status: 200, description: 'Notification settings updated' })
+  async updateSettings(@Request() req, @Body() settings: NotificationSettingsDto) {
+    return {
+      message: 'Notification settings updated',
+      ...(await this.notificationsService.updateSettings(req.user.id, settings)),
+    };
+  }
+
+  @Post('digest/preview')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Preview weekly email digest (stub — no email sent)' })
+  @ApiResponse({ status: 200, description: 'Sample digest payload' })
+  async previewDigest(@Request() req, @Body() body: DigestPreviewDto) {
+    return {
+      data: await this.notificationsService.previewDigest(req.user.id, body.period),
+    };
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'Get notification by ID' })
   @ApiResponse({ status: 200, description: 'Notification retrieved successfully' })
@@ -73,6 +104,7 @@ export class NotificationsController {
   }
 
   @Post(':id/read')
+  @Put(':id/read')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Mark notification as read' })
   @ApiResponse({ status: 200, description: 'Notification marked as read' })
@@ -85,6 +117,7 @@ export class NotificationsController {
   }
 
   @Post('mark-all-read')
+  @Put('mark-all-read')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Mark all notifications as read' })
   @ApiResponse({ status: 200, description: 'All notifications marked as read' })

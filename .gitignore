@@ -87,5 +87,5 @@ Thumbs.db
 # Temporary restructure script
 restructure.py
 
-# Old directories (after migration)
-backend/
+# Legacy root backend (monorepo now uses apps/ml-core/backend)
+/backend/

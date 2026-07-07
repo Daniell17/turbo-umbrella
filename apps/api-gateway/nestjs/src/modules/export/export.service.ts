@@ -12,7 +12,10 @@ import {
   ExportType,
   ExportFormat,
   ExportStatus,
+  BulkExportFormat,
 } from './dto/export.dto';
+import { ZipArchive } from 'archiver';
+import { Response } from 'express';
 import * as fs from 'fs/promises';
 import * as fsSync from 'fs';
 import * as path from 'path';
@@ -174,6 +177,11 @@ export class ExportService {
       case ExportFormat.PDF:
         await this.exportAnalysisToPDF(analysis, filePath);
         break;
+      case ExportFormat.MARKDOWN: {
+        const md = await this.buildAnalysisMarkdown(analysisId, userId);
+        await fs.writeFile(filePath, md.content);
+        break;
+      }
       default:
         throw new BadRequestException(`Format ${format} not supported for analysis export`);
     }
@@ -406,6 +414,167 @@ export class ExportService {
     });
   }
 
+  async buildAnalysisMarkdown(
+    analysisId: string,
+    userId?: string,
+    mlSummary?: Record<string, unknown>,
+  ): Promise<{ format: 'markdown'; content: string; metadata: Record<string, unknown> }> {
+    const analysis = userId
+      ? await this.prisma.analysis.findFirst({
+          where: { id: analysisId, userId },
+          include: { team: true, insights: true, predictions: true },
+        })
+      : await this.prisma.analysis.findFirst({
+          where: { id: analysisId },
+          include: { team: true, insights: true, predictions: true },
+        });
+
+    if (!analysis) {
+      throw new NotFoundException('Analysis not found');
+    }
+
+    const results = (analysis.results as Record<string, unknown>) ?? {};
+    const summary = mlSummary ?? results;
+    const metrics = this.extractKeyMetrics(summary, results);
+
+    const metadata = {
+      analysisId,
+      title: analysis.title,
+      status: analysis.status,
+      progress: analysis.progress,
+      team: analysis.team?.name ?? null,
+      league: analysis.team?.league ?? null,
+      generatedAt: new Date().toISOString(),
+      metrics,
+      insightCount: analysis.insights?.length ?? 0,
+      predictionCount: analysis.predictions?.length ?? 0,
+    };
+
+    const lines = [
+      '---',
+      `analysis_id: ${analysisId}`,
+      `title: ${analysis.title}`,
+      `status: ${analysis.status}`,
+      `progress: ${analysis.progress}`,
+      `team: ${metadata.team ?? 'n/a'}`,
+      `league: ${metadata.league ?? 'n/a'}`,
+      `generated_at: ${metadata.generatedAt}`,
+      '---',
+      '',
+      `# ${analysis.title}`,
+      '',
+      `- **Status:** ${analysis.status}`,
+      `- **Progress:** ${analysis.progress}%`,
+      `- **Team:** ${metadata.team ?? 'n/a'}`,
+      `- **League:** ${metadata.league ?? 'n/a'}`,
+      `- **Generated:** ${metadata.generatedAt}`,
+    ];
+
+    if (analysis.description) {
+      lines.push('', '## Description', '', analysis.description);
+    }
+
+    if (Object.keys(metrics).length > 0) {
+      lines.push('', '## Key metrics', '');
+      for (const [key, value] of Object.entries(metrics)) {
+        lines.push(`- **${key}:** ${value}`);
+      }
+    }
+
+    if (analysis.insights?.length) {
+      lines.push('', '## Tactical insights', '');
+      for (const insight of analysis.insights.slice(0, 20)) {
+        lines.push(`### ${insight.title}`);
+        if (insight.description) lines.push(insight.description);
+        lines.push('');
+      }
+    }
+
+    if (summary && Object.keys(summary).length > 0) {
+      lines.push('', '## Analysis summary', '', '```json', JSON.stringify(summary, null, 2), '```');
+    }
+
+    return { format: 'markdown', content: lines.join('\n'), metadata };
+  }
+
+  private extractKeyMetrics(
+    summary: Record<string, unknown>,
+    results: Record<string, unknown>,
+  ): Record<string, string | number> {
+    const metrics: Record<string, string | number> = {};
+    const candidates = [
+      'xg',
+      'xG',
+      'possession',
+      'pass_accuracy',
+      'passAccuracy',
+      'shots',
+      'shots_on_target',
+      'shotsOnTarget',
+      'pressing_intensity',
+      'pressingIntensity',
+      'defensive_line_height',
+      'defensiveLineHeight',
+    ];
+
+    for (const key of candidates) {
+      const fromSummary = summary[key];
+      const fromResults = results[key];
+      const value = fromSummary ?? fromResults;
+      if (value != null && (typeof value === 'string' || typeof value === 'number')) {
+        metrics[key] = value;
+      }
+    }
+
+    const nested = (summary.metrics ?? results.metrics) as Record<string, unknown> | undefined;
+    if (nested && typeof nested === 'object') {
+      for (const [key, value] of Object.entries(nested)) {
+        if (value != null && (typeof value === 'string' || typeof value === 'number')) {
+          metrics[key] = value;
+        }
+      }
+    }
+
+    return metrics;
+  }
+
+  async buildAnalysisPdfBuffer(
+    analysisId: string,
+    userId?: string,
+    mlSummary?: Record<string, unknown>,
+  ): Promise<Buffer> {
+    const analysis = userId
+      ? await this.prisma.analysis.findFirst({ where: { id: analysisId, userId } })
+      : await this.prisma.analysis.findFirst({ where: { id: analysisId } });
+
+    const title = analysis?.title ?? `Analysis ${analysisId}`;
+    const status = analysis?.status ?? 'unknown';
+    const summary = mlSummary ?? (analysis?.results as Record<string, unknown>) ?? {};
+
+    return new Promise<Buffer>((resolve, reject) => {
+      const doc = new PDFDocument({ margin: 50 });
+      const chunks: Buffer[] = [];
+      doc.on('data', (chunk) => chunks.push(chunk));
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+      doc.on('error', reject);
+
+      doc.fontSize(20).text(title, { align: 'center' });
+      doc.moveDown();
+      doc.fontSize(12).text(`Analysis ID: ${analysisId}`);
+      doc.text(`Status: ${status}`);
+      doc.text(`Generated: ${new Date().toISOString()}`);
+      doc.moveDown();
+      doc.fontSize(14).text('Summary');
+      doc.fontSize(10).text(JSON.stringify(summary, null, 2));
+      if (analysis?.description) {
+        doc.moveDown();
+        doc.fontSize(14).text('Description');
+        doc.fontSize(10).text(analysis.description);
+      }
+      doc.end();
+    });
+  }
+
   async findAll(userId: string, query: ExportQueryDto) {
     const where: any = {
       userId,
@@ -478,6 +647,89 @@ export class ExportService {
       return filePath;
     } catch (error) {
       throw new NotFoundException('Export file not found');
+    }
+  }
+
+  async bulkExportAnalyses(
+    ids: string[],
+    format: BulkExportFormat,
+    userId: string,
+    res: Response,
+  ) {
+    const uniqueIds = [...new Set(ids)];
+    const analyses = await this.prisma.analysis.findMany({
+      where: {
+        id: { in: uniqueIds },
+        userId,
+      },
+      select: { id: true, title: true },
+    });
+
+    if (analyses.length !== uniqueIds.length) {
+      const found = new Set(analyses.map((a) => a.id));
+      const missing = uniqueIds.filter((id) => !found.has(id));
+      throw new NotFoundException(`Analyses not found or not owned: ${missing.join(', ')}`);
+    }
+
+    const timestamp = Date.now();
+
+    switch (format) {
+      case BulkExportFormat.MARKDOWN: {
+        const sections = await Promise.all(
+          uniqueIds.map((id) => this.buildAnalysisMarkdown(id, userId)),
+        );
+        const combined = sections.map((section) => section.content).join('\n\n---\n\n');
+        res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename=analyses-${timestamp}.md`,
+        );
+        res.send(combined);
+        return;
+      }
+      case BulkExportFormat.ZIP: {
+        res.setHeader('Content-Type', 'application/zip');
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename=analyses-${timestamp}.zip`,
+        );
+
+        const archive = new ZipArchive({ zlib: { level: 9 } });
+        archive.on('error', (error) => {
+          throw new BadRequestException(`Failed to create zip archive: ${error.message}`);
+        });
+        archive.pipe(res);
+
+        for (const id of uniqueIds) {
+          const analysis = analyses.find((a) => a.id === id);
+          const markdown = await this.buildAnalysisMarkdown(id, userId);
+          const safeTitle = (analysis?.title ?? id).replace(/[^\w.-]+/g, '_').slice(0, 80);
+          archive.append(markdown.content, { name: `${safeTitle}-${id}.md` });
+        }
+
+        await archive.finalize();
+        return;
+      }
+      case BulkExportFormat.JSON: {
+        const filePath = await this.exportMultipleAnalyses(
+          uniqueIds,
+          ExportFormat.JSON,
+          userId,
+        );
+        res.download(filePath);
+        return;
+      }
+      case BulkExportFormat.CSV: {
+        const filePath = await this.exportMultipleAnalyses(
+          uniqueIds,
+          ExportFormat.CSV,
+          userId,
+        );
+        res.download(filePath);
+        return;
+      }
+      default:
+        throw new BadRequestException(`Unsupported bulk export format: ${format}`);
     }
   }
 }

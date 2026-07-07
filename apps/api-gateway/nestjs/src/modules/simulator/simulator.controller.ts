@@ -1,50 +1,178 @@
-import { Controller, Get, Post, Body, Param, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Put,
+  Delete,
+  Body,
+  Param,
+  Query,
+  UseGuards,
+  Request,
+  HttpException,
+  HttpStatus,
+  ParseIntPipe,
+} from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
 import { SimulatorService } from './simulator.service';
 import { JwtAuthGuard } from '../auth/guards/auth.guards';
 
+function notImplemented(feature: string): never {
+  throw new HttpException(
+    {
+      status: 'not_implemented',
+      message: `${feature} is not yet implemented. Use POST /intelligence/simulator/simulate for core match simulation.`,
+    },
+    HttpStatus.NOT_IMPLEMENTED,
+  );
+}
+
 @ApiTags('Simulation')
-@Controller('simulator')
+@Controller('intelligence/simulator')
 @UseGuards(JwtAuthGuard)
 @ApiBearerAuth()
 export class SimulatorController {
-    constructor(private readonly simulatorService: SimulatorService) { }
+  constructor(private readonly simulatorService: SimulatorService) {}
 
-    @Get()
-    @ApiOperation({ summary: 'Get tactical simulator status' })
-    @ApiResponse({ status: 200, description: 'Simulator status retrieved successfully' })
-    async getStatus() {
-        return this.simulatorService.getStatus();
-    }
+  @Get()
+  @ApiOperation({ summary: 'Get tactical simulator status' })
+  @ApiResponse({ status: 200, description: 'Simulator status retrieved successfully' })
+  async getStatus() {
+    return this.simulatorService.getStatus();
+  }
 
-    @Post('scenarios')
-    @ApiOperation({ summary: 'Create a new tactical scenario' })
-    async createScenario(@Body() data: any) {
-        return this.simulatorService.createScenario(data);
-    }
+  @Post('scenarios')
+  @ApiOperation({ summary: 'Create a new tactical scenario' })
+  async createScenario(@Body() data: unknown) {
+    return this.simulatorService.createScenario(data);
+  }
 
-    @Get('scenarios')
-    @ApiOperation({ summary: 'List all tactical scenarios' })
-    async listScenarios() {
-        return this.simulatorService.listScenarios();
-    }
+  @Get('scenarios')
+  @ApiOperation({ summary: 'List all tactical scenarios' })
+  async listScenarios() {
+    return this.simulatorService.listScenarios();
+  }
 
-    @Post('simulate')
-    @ApiOperation({ summary: 'Simulate a match based on a scenario' })
-    async simulateMatch(@Body() data: any) {
-        return this.simulatorService.simulateMatch(data);
-    }
+  @Get('scenarios/:scenarioId')
+  @ApiOperation({ summary: 'Get a tactical scenario by ID' })
+  async getScenario(@Param('scenarioId') _scenarioId: string) {
+    notImplemented('Scenario detail');
+  }
 
-    @Post('run')
-    @ApiOperation({ summary: 'Run a tactical "What-If" simulation' })
-    @ApiResponse({ status: 200, description: 'Simulation completed' })
-    async runSimulation(@Body() data: any) {
-        return this.simulatorService.runSimulation(data);
-    }
+  @Put('scenarios/:scenarioId')
+  @ApiOperation({ summary: 'Update a tactical scenario' })
+  async updateScenario(@Param('scenarioId') _scenarioId: string, @Body() _updates: unknown) {
+    notImplemented('Scenario update');
+  }
 
-    @Get('results/:simulationId')
-    @ApiOperation({ summary: 'Get simulation results' })
-    async getResults(@Param('simulationId') simulationId: string) {
-        return this.simulatorService.getResults(simulationId);
-    }
+  @Delete('scenarios/:scenarioId')
+  @ApiOperation({ summary: 'Delete a tactical scenario' })
+  async deleteScenario(@Param('scenarioId') _scenarioId: string) {
+    notImplemented('Scenario delete');
+  }
+
+  @Post('simulate')
+  @ApiOperation({ summary: 'Simulate a match based on a scenario' })
+  async simulateMatch(@Body() data: unknown) {
+    return this.simulatorService.simulateMatch(data);
+  }
+
+  @Post('run')
+  @ApiOperation({ summary: 'Run a tactical "What-If" simulation' })
+  @ApiResponse({ status: 200, description: 'Simulation completed' })
+  async runSimulation(@Body() data: unknown) {
+    return this.simulatorService.runSimulation(data);
+  }
+
+  @Get('results/:simulationId')
+  @ApiOperation({ summary: 'Get simulation results' })
+  async getResults(@Param('simulationId') simulationId: string) {
+    return this.simulatorService.getResults(simulationId);
+  }
+
+  @Post('what-if')
+  @ApiOperation({ summary: 'Run what-if tactical analysis' })
+  @ApiResponse({ status: 200, description: 'What-if comparison completed' })
+  async whatIf(@Body() data: unknown) {
+    return this.simulatorService.whatIf(data);
+  }
+
+  @Get('what-if/:analysisId')
+  @ApiOperation({ summary: 'Get what-if analysis result' })
+  async getWhatIf(@Param('analysisId') _analysisId: string) {
+    notImplemented('What-if results');
+  }
+
+  @Post('advice')
+  @ApiOperation({ summary: 'Request tactical advice for match context (stateless)' })
+  async requestAdvice(@Body() body: { match_id?: string; context?: Record<string, unknown> }) {
+    return this.simulatorService.requestAdvice(body);
+  }
+
+  @Post('advice/start')
+  @ApiOperation({ summary: 'Start real-time tactical advice session' })
+  async startAdvice(
+    @Body() body: { match_id: string; context?: Record<string, unknown> },
+    @Request() req,
+  ) {
+    return this.simulatorService.startAdviceSession(
+      body.match_id,
+      body.context ?? {},
+      req.user?.id,
+    );
+  }
+
+  @Get('advice/sessions')
+  @ApiOperation({ summary: 'List recent tactical advice sessions for UI history' })
+  async listAdviceSessions(
+    @Request() req,
+    @Query('limit', new ParseIntPipe({ optional: true })) limit?: number,
+  ) {
+    return this.simulatorService.listAdviceSessions(req.user?.id, limit ?? 20);
+  }
+
+  @Get('advice/:matchId')
+  @ApiOperation({ summary: 'Get current tactical advice' })
+  async getAdvice(@Param('matchId') matchId: string) {
+    return this.simulatorService.getAdviceSession(matchId);
+  }
+
+  @Put('advice/:matchId')
+  @ApiOperation({ summary: 'Update match context for advice session' })
+  async updateAdvice(
+    @Param('matchId') matchId: string,
+    @Body() body: { context?: Record<string, unknown> },
+  ) {
+    return this.simulatorService.updateAdviceSession(matchId, body.context ?? {});
+  }
+
+  @Delete('advice/:matchId')
+  @ApiOperation({ summary: 'End tactical advice session' })
+  async endAdvice(@Param('matchId') matchId: string) {
+    return this.simulatorService.endAdviceSession(matchId);
+  }
+
+  @Get('templates')
+  @ApiOperation({ summary: 'List scenario templates' })
+  async listTemplates() {
+    notImplemented('Scenario templates');
+  }
+
+  @Get('templates/:templateId')
+  @ApiOperation({ summary: 'Get scenario template' })
+  async getTemplate(@Param('templateId') _templateId: string) {
+    notImplemented('Scenario templates');
+  }
+
+  @Post('compare')
+  @ApiOperation({ summary: 'Compare multiple scenarios' })
+  async compare(@Body() _data: unknown) {
+    notImplemented('Scenario comparison');
+  }
+
+  @Get('compare/:comparisonId')
+  @ApiOperation({ summary: 'Get scenario comparison result' })
+  async getComparison(@Param('comparisonId') _comparisonId: string) {
+    notImplemented('Scenario comparison');
+  }
 }

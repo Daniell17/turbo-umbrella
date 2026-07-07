@@ -10,6 +10,7 @@ import {
   Request,
   HttpCode,
   HttpStatus,
+  BadRequestException,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -33,17 +34,42 @@ export class CollaborationController {
   @ApiResponse({ status: 201, description: 'Invitation sent successfully' })
   async inviteUser(
     @Param('analysisId') analysisId: string,
-    @Body() body: { userId: string; role?: string },
+    @Body() body: { email?: string; userId?: string; role?: string },
     @Request() req,
   ) {
-    return {
-      message: 'Invitation sent successfully',
-      data: await this.collaborationService.inviteUser(
+    const role = body.role || 'viewer';
+
+    if (body.email) {
+      const result = await this.collaborationService.inviteByEmail(
         analysisId,
         req.user.id,
-        body.userId,
-        body.role || 'viewer',
-      ),
+        body.email,
+        role,
+      );
+      return {
+        message:
+          result.status === 'pending'
+            ? 'Pending invite created for unregistered email'
+            : 'Invitation sent successfully',
+        data: result,
+      };
+    }
+
+    if (!body.userId) {
+      throw new BadRequestException('email or userId is required');
+    }
+
+    return {
+      message: 'Invitation sent successfully',
+      data: {
+        status: 'invited' as const,
+        collaborator: await this.collaborationService.inviteUser(
+          analysisId,
+          req.user.id,
+          body.userId,
+          role,
+        ),
+      },
     };
   }
 
@@ -102,6 +128,18 @@ export class CollaborationController {
   ) {
     return {
       data: await this.collaborationService.getCollaborators(analysisId, req.user.id),
+    };
+  }
+
+  @Get('analyses/:analysisId/activity')
+  @ApiOperation({ summary: 'Recent activity feed (comments and shares) for an analysis' })
+  @ApiResponse({ status: 200, description: 'Activity feed retrieved successfully' })
+  async getActivityFeed(
+    @Param('analysisId') analysisId: string,
+    @Request() req,
+  ) {
+    return {
+      data: await this.collaborationService.getActivityFeed(analysisId, req.user.id),
     };
   }
 }

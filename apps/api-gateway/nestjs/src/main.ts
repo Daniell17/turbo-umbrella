@@ -7,10 +7,31 @@ import { AppModule } from './app.module';
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
 import { TransformInterceptor } from './common/interceptors/transform.interceptor';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
+import { PrismaService } from './common/prisma/prisma.service';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { rawBody: true });
   const configService = app.get(ConfigService);
+  const logger = new Logger('Bootstrap');
+
+  app.enableShutdownHooks();
+
+  const prismaService = app.get(PrismaService);
+  await prismaService.enableShutdownHooks(app);
+
+  const shutdown = async (signal: string) => {
+    logger.log(`${signal} received — closing HTTP server and connections`);
+    try {
+      await app.close();
+      logger.log('Application shut down gracefully');
+    } catch (error) {
+      logger.error(`Error during shutdown: ${(error as Error).message}`);
+      process.exit(1);
+    }
+  };
+
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+  process.on('SIGINT', () => void shutdown('SIGINT'));
 
   app.use(helmet({
     contentSecurityPolicy: {
@@ -71,45 +92,56 @@ async function bootstrap() {
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'Accept'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Accept', 'X-Request-Id', 'Range'],
+    exposedHeaders: ['Content-Range', 'Accept-Ranges', 'Content-Length'],
     optionsSuccessStatus: 200, // For legacy browser support
   });
 
   // API prefix
   const apiPrefix = configService.get('API_PREFIX', 'api/v1');
   app.setGlobalPrefix(apiPrefix, {
-    exclude: ['/', 'health', 'simulator', 'dna', 'archive', 'export'],
+    exclude: ['/', 'health'],
   });
 
-  // Swagger documentation
-  const config = new DocumentBuilder()
-    .setTitle('Football Tactical Analysis Gateway')
-    .setDescription('NestJS API Gateway for Football Tactical Analysis System')
-    .setVersion('1.0')
-    .addBearerAuth()
-    .addTag('Analysis', 'Video analysis endpoints')
-    .addTag('DNA', 'Tactical DNA analysis endpoints')
-    .addTag('Simulation', 'Tactical simulation endpoints')
-    .addTag('Auth', 'Authentication endpoints')
-    .addTag('WebSocket', 'Real-time communication')
-    .build();
+  // Swagger documentation (disabled in production unless SWAGGER_ENABLED=true)
+  const swaggerEnabled = configService.get<boolean>('swagger.enabled');
+  if (swaggerEnabled) {
+    const config = new DocumentBuilder()
+      .setTitle('Football Tactical Analysis Gateway')
+      .setDescription('NestJS API Gateway for Football Tactical Analysis System')
+      .setVersion('1.0')
+      .addBearerAuth()
+      .addTag('Analysis', 'Video analysis endpoints')
+      .addTag('DNA', 'Tactical DNA analysis endpoints')
+      .addTag('Simulation', 'Tactical simulation endpoints')
+      .addTag('Auth', 'Authentication endpoints')
+      .addTag('Users', 'User profile, favorites, and activity')
+      .addTag('Export', 'Data export endpoints')
+      .addTag('Notifications', 'Notifications and digest endpoints')
+      .addTag('Recruitment', 'Recruitment and shortlist endpoints')
+      .addTag('WebSocket', 'Real-time communication')
+      .build();
 
-  const document = SwaggerModule.createDocument(app, config);
-  SwaggerModule.setup('api/docs', app, document, {
-    swaggerOptions: {
-      persistAuthorization: true,
-    },
-  });
+    const document = SwaggerModule.createDocument(app, config);
+    SwaggerModule.setup('api/docs', app, document, {
+      swaggerOptions: {
+        persistAuthorization: true,
+      },
+    });
+  } else {
+    logger.log('Swagger UI disabled (set SWAGGER_ENABLED=true to enable in production)');
+  }
 
   const portRaw = configService.get<string>('PORT') ?? configService.get<number>('port');
   const port = (typeof portRaw === 'number' && !Number.isNaN(portRaw))
     ? portRaw
-    : parseInt(String(portRaw || 3000), 10) || 3000;
+    : parseInt(String(portRaw || 3001), 10) || 3001;
   await app.listen(port);
 
-  const logger = new Logger('Bootstrap');
   logger.log(`Football Tactical Analysis Gateway running on: http://localhost:${port}`);
-  logger.log(`API Documentation available at: http://localhost:${port}/api/docs`);
+  if (swaggerEnabled) {
+    logger.log(`API Documentation available at: http://localhost:${port}/api/docs`);
+  }
   logger.log(`Python API URL: ${configService.get('PYTHON_API_URL')}`);
 }
 

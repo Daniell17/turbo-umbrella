@@ -6,6 +6,7 @@ import {
   TOP_5_LEAGUES,
   type TopLeagueDefinition,
 } from './top-leagues.config';
+import { sleep, launchStealthBrowser } from '../../common/scraper/scraper-http';
 
 export type UnderstatMatchDto = {
   id: string;
@@ -34,6 +35,25 @@ export type UnderstatTeamDto = {
   npp: number | null;
 };
 
+export type UnderstatPlayerDto = {
+  id: string;
+  playerName: string;
+  teamName: string;
+  position: string;
+  games: number | null;
+  minutes: number | null;
+  goals: number | null;
+  assists: number | null;
+  xG: number | null;
+  xA: number | null;
+  npg: number | null;
+  npxG: number | null;
+  shots: number | null;
+  keyPasses: number | null;
+  xGChain: number | null;
+  xGBuildup: number | null;
+};
+
 export type UnderstatLeaguePayload = {
   league: TopLeagueDefinition;
   season: number;
@@ -42,6 +62,7 @@ export type UnderstatLeaguePayload = {
   url: string;
   matches: UnderstatMatchDto[];
   teams: UnderstatTeamDto[];
+  players: UnderstatPlayerDto[];
 };
 
 type RawSide = { id: string; title: string; short_title?: string };
@@ -70,6 +91,27 @@ type RawTeam = {
   pts?: string | number;
   npp?: string | number;
 };
+type RawPlayer = {
+  id: string;
+  player_name: string;
+  team_title?: string;
+  position?: string;
+  games?: string | number;
+  time?: string | number;
+  goals?: string | number;
+  assists?: string | number;
+  xG?: string | number;
+  xA?: string | number;
+  npg?: string | number;
+  npxG?: string | number;
+  shots?: string | number;
+  key_passes?: string | number;
+  xGChain?: string | number;
+  xGBuildup?: string | number;
+};
+
+const UNDERSTAT_RETRY_SLUGS = new Set(['La_liga', 'Serie_A', 'Ligue_1']);
+const UNDERSTAT_MAX_ATTEMPTS = 3;
 
 @Injectable()
 export class UnderstatScraperService {
@@ -111,18 +153,38 @@ export class UnderstatScraperService {
     const league = this.resolveLeague(slug);
     const seasonYear = this.getSeasonYear(season);
     const url = `${this.baseUrl}/league/${league.understatSlug}/${seasonYear}`;
-    this.logger.log(`Scraping Understat: ${url}`);
+    const maxAttempts = UNDERSTAT_RETRY_SLUGS.has(league.understatSlug) ? UNDERSTAT_MAX_ATTEMPTS : 1;
 
-    const raw = await this.fetchLeagueData(league.understatSlug, seasonYear);
-    return {
-      league,
-      season: seasonYear,
-      scrapedAt: new Date().toISOString(),
-      source: 'understat',
-      url,
-      matches: raw.datesData.map((row) => this.normalizeMatch(row)),
-      teams: raw.teamsData.map((row) => this.normalizeTeam(row)),
-    };
+    let lastError: Error | null = null;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        this.logger.log(
+          `Scraping Understat: ${url}${attempt > 1 ? ` (attempt ${attempt}/${maxAttempts})` : ''}`,
+        );
+        const raw = await this.fetchLeagueAndPlayers(league.understatSlug, seasonYear);
+        return {
+          league,
+          season: seasonYear,
+          scrapedAt: new Date().toISOString(),
+          source: 'understat',
+          url,
+          matches: raw.datesData.map((row) => this.normalizeMatch(row)),
+          teams: raw.teamsData.map((row) => this.normalizeTeam(row)),
+          players: raw.players.map((row) => this.normalizePlayer(row)),
+        };
+      } catch (error) {
+        lastError = error instanceof Error ? error : new Error(String(error));
+        if (attempt < maxAttempts) {
+          const delayMs = 2000 * attempt;
+          this.logger.warn(
+            `Understat ${league.understatSlug}/${seasonYear} failed (attempt ${attempt}): ${lastError.message}; retrying in ${delayMs}ms`,
+          );
+          await sleep(delayMs);
+        }
+      }
+    }
+
+    throw lastError ?? new Error(`Understat scrape failed for ${slug}`);
   }
 
   async scrapeAllLeagues(season?: number): Promise<{
@@ -199,34 +261,51 @@ export class UnderstatScraperService {
     };
   }
 
-  private async fetchLeagueData(
+  private normalizePlayer(row: RawPlayer): UnderstatPlayerDto {
+    return {
+      id: String(row.id),
+      playerName: row.player_name,
+      teamName: row.team_title ?? 'Unknown',
+      position: (row.position ?? 'Unknown').split(' ')[0],
+      games: num(row.games),
+      minutes: num(row.time),
+      goals: num(row.goals),
+      assists: num(row.assists),
+      xG: num(row.xG),
+      xA: num(row.xA),
+      npg: num(row.npg),
+      npxG: num(row.npxG),
+      shots: num(row.shots),
+      keyPasses: num(row.key_passes),
+      xGChain: num(row.xGChain),
+      xGBuildup: num(row.xGBuildup),
+    };
+  }
+
+  private async fetchLeagueAndPlayers(
     slug: string,
     season: number,
-  ): Promise<{ datesData: RawMatch[]; teamsData: RawTeam[] }> {
-    const puppeteer = await import('puppeteer');
+  ): Promise<{ datesData: RawMatch[]; teamsData: RawTeam[]; players: RawPlayer[] }> {
     const headless = this.configService.get<boolean>('understat.headless') !== false;
     const timeoutMs = this.configService.get<number>('understat.timeoutMs') ?? 45000;
     const pageUrl = `${this.baseUrl}/league/${slug}/${season}`;
-    const apiNeedle = `/getLeagueData/${slug}/${season}`;
+    const leagueDataNeedle = `/getLeagueData/${slug}/${season}`;
 
-    const browser = await puppeteer.launch({
-      headless,
-      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
-    });
+    const browser = await launchStealthBrowser(headless);
 
     try {
       const page = await browser.newPage();
-      let apiPayload: { teams?: Record<string, ApiTeam>; dates?: Record<string, RawMatch> } | null =
-        null;
+      let apiPayload: {
+        teams?: Record<string, ApiTeam>;
+        dates?: Record<string, RawMatch>;
+        players?: Record<string, RawPlayer>;
+      } | null = null;
 
       page.on('response', async (response) => {
         const responseUrl = response.url();
-        if (!responseUrl.includes(apiNeedle) || response.status() !== 200) return;
+        if (response.status() !== 200 || !responseUrl.includes(leagueDataNeedle)) return;
         try {
-          apiPayload = (await response.json()) as {
-            teams?: Record<string, ApiTeam>;
-            dates?: Record<string, RawMatch>;
-          };
+          apiPayload = (await response.json()) as typeof apiPayload;
         } catch {
           /* ignore parse errors on unrelated responses */
         }
@@ -238,8 +317,16 @@ export class UnderstatScraperService {
       await page.goto(pageUrl, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
 
       const deadline = Date.now() + Math.min(timeoutMs, 30000);
-      while (!apiPayload && Date.now() < deadline) {
+      while ((!apiPayload?.dates && !apiPayload?.teams) && Date.now() < deadline) {
         await sleep(250);
+      }
+
+      if (!apiPayload?.dates && !apiPayload?.teams) {
+        await page.reload({ waitUntil: 'networkidle2', timeout: timeoutMs });
+        const retryDeadline = Date.now() + 15000;
+        while ((!apiPayload?.dates && !apiPayload?.teams) && Date.now() < retryDeadline) {
+          await sleep(250);
+        }
       }
 
       if (!apiPayload?.dates && !apiPayload?.teams) {
@@ -252,16 +339,21 @@ export class UnderstatScraperService {
       const teamsData = Object.values(apiPayload.teams ?? {}).map((team) =>
         aggregateTeamFromHistory(team),
       );
+      const players = Object.values(apiPayload.players ?? {});
 
       if (datesData.length === 0 && teamsData.length === 0) {
         throw new Error(`Empty Understat payload for ${slug}/${season}`);
       }
 
+      if (!players.length) {
+        this.logger.warn(`Understat getPlayersList empty for ${slug}/${season}`);
+      }
+
       this.logger.log(
-        `Understat ${slug}/${season}: ${datesData.length} matches, ${teamsData.length} teams`,
+        `Understat ${slug}/${season}: ${datesData.length} matches, ${teamsData.length} teams, ${players.length} players`,
       );
 
-      return { datesData, teamsData };
+      return { datesData, teamsData, players };
     } finally {
       await browser.close();
     }
@@ -328,8 +420,4 @@ function num(v: string | number | null | undefined): number | null {
   if (v == null || v === '') return null;
   const n = typeof v === 'number' ? v : Number(v);
   return Number.isFinite(n) ? n : null;
-}
-
-function sleep(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }

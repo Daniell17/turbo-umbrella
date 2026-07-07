@@ -5,35 +5,40 @@ import {
   Logger,
   HttpException,
   HttpStatus,
+  ForbiddenException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { HttpService } from '@nestjs/axios';
-import { firstValueFrom } from 'rxjs';
+import { PythonClientService } from '../../shared/integrations/python-client/python-client.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import {
   CreateAnalysisDto,
   UpdateAnalysisDto,
+  UpdateAnalysisTagsDto,
+  BatchUpdateAnalysisTagsDto,
   AnalysisQueryDto,
   AnalysisStatus,
+  AnalysisSort,
 } from './dto/analysis.dto';
 import * as fs from 'fs/promises';
+import * as fsSync from 'fs';
 import * as path from 'path';
+import { randomBytes } from 'crypto';
 import FormData from 'form-data';
+import { AnalysisGateway } from '../websocket/analysis.gateway';
+import { AnalysisMarkersService } from './analysis-markers.service';
 
 @Injectable()
 export class AnalysisService {
   private readonly logger = new Logger(AnalysisService.name);
-  private readonly pythonApiUrl: string;
-  private readonly pythonApiTimeout: number;
   private readonly uploadDir: string;
 
   constructor(
     private prisma: PrismaService,
-    private httpService: HttpService,
+    private readonly python: PythonClientService,
     private configService: ConfigService,
+    private readonly analysisGateway: AnalysisGateway,
+    private readonly markersService: AnalysisMarkersService,
   ) {
-    this.pythonApiUrl = this.configService.get<string>('pythonApi.url');
-    this.pythonApiTimeout = this.configService.get<number>('pythonApi.timeout');
     this.uploadDir = this.configService.get<string>('upload.uploadDir') || './uploads';
     this.ensureUploadDir();
   }
@@ -43,6 +48,22 @@ export class AnalysisService {
       await fs.mkdir(this.uploadDir, { recursive: true });
     } catch (error) {
       this.logger.error(`Failed to create upload directory: ${error.message}`);
+    }
+  }
+
+  private resolveSortOrder(sort?: AnalysisSort) {
+    switch (sort) {
+      case AnalysisSort.OLDEST:
+        return { createdAt: 'asc' as const };
+      case AnalysisSort.TITLE:
+        return { title: 'asc' as const };
+      case AnalysisSort.STATUS:
+        return { status: 'asc' as const };
+      case AnalysisSort.UPDATED:
+        return { updatedAt: 'desc' as const };
+      case AnalysisSort.NEWEST:
+      default:
+        return { createdAt: 'desc' as const };
     }
   }
 
@@ -77,6 +98,7 @@ export class AnalysisService {
         status: AnalysisStatus.PENDING,
         progress: 0,
         isPublic: createAnalysisDto.isPublic || false,
+        template: createAnalysisDto.template?.trim() || null,
       },
       include: {
         user: {
@@ -100,13 +122,34 @@ export class AnalysisService {
     });
 
     if (videoFile && videoFilePath) {
+      this.emitProgress(analysis.id, AnalysisStatus.PENDING, 5, 'upload', 'Video uploaded');
       this.processAnalysisAsync(analysis.id, videoFilePath);
     }
 
     return analysis;
   }
 
-  private async processAnalysisAsync(analysisId: string, videoFilePath: string) {
+  private emitProgress(
+    analysisId: string,
+    status: AnalysisStatus,
+    progress: number,
+    stage: 'upload' | 'processing' | 'complete' | 'failed',
+    message?: string,
+  ) {
+    this.analysisGateway.emitAnalysisProgress(analysisId, {
+      analysisId,
+      status,
+      progress,
+      stage,
+      message,
+    });
+  }
+
+  private async processAnalysisAsync(
+    analysisId: string,
+    videoFilePath: string,
+    options?: { deleteVideoOnFailure?: boolean },
+  ) {
     try {
       await this.prisma.analysis.update({
         where: { id: analysisId },
@@ -115,6 +158,7 @@ export class AnalysisService {
           progress: 10,
         },
       });
+      this.emitProgress(analysisId, AnalysisStatus.PROCESSING, 10, 'processing', 'Analysis started');
 
       const videoBuffer = await fs.readFile(videoFilePath);
       const formData = new FormData();
@@ -124,19 +168,36 @@ export class AnalysisService {
       });
       formData.append('analysis_id', analysisId);
 
-      this.logger.log(`Sending analysis request to Python API: ${this.pythonApiUrl}/analyze`);
-
-      const response = await firstValueFrom(
-        this.httpService.post(`${this.pythonApiUrl}/analyze`, formData, {
-          headers: formData.getHeaders(),
-          timeout: this.pythonApiTimeout,
-        }),
+      this.logger.log(`Sending analysis request to Python API: /analyze`);
+      this.emitProgress(
+        analysisId,
+        AnalysisStatus.PROCESSING,
+        40,
+        'processing',
+        'Sending video to ML service',
       );
 
-      await this.handleAnalysisResponse(analysisId, response.data);
+      const responseData = await this.python.postFormData('/analyze', formData, {
+        timeout: this.python.getAnalysisTimeout(),
+      });
+
+      this.emitProgress(
+        analysisId,
+        AnalysisStatus.PROCESSING,
+        80,
+        'processing',
+        'Saving analysis results',
+      );
+
+      await this.handleAnalysisResponse(analysisId, responseData);
     } catch (error) {
       this.logger.error(`Analysis processing failed: ${error.message}`, error.stack);
-      await this.handleAnalysisError(analysisId, videoFilePath, error);
+      await this.handleAnalysisError(
+        analysisId,
+        videoFilePath,
+        error,
+        options?.deleteVideoOnFailure !== false,
+      );
     }
   }
 
@@ -144,7 +205,7 @@ export class AnalysisService {
     try {
       const results = responseData.results || responseData;
       const insights = responseData.insights || [];
-      const progress = responseData.progress || 100;
+      const thumbnailPath = await this.resolveThumbnailPath(analysisId, responseData, insights);
 
       await this.prisma.$transaction(async (tx) => {
         await tx.analysis.update({
@@ -153,6 +214,7 @@ export class AnalysisService {
             status: AnalysisStatus.COMPLETED,
             progress: 100,
             results: results,
+            thumbnailPath,
             analysisMetadata: {
               processingTime: responseData.processing_time,
               modelVersion: responseData.model_version,
@@ -181,6 +243,11 @@ export class AnalysisService {
         }
       });
 
+      this.emitProgress(analysisId, AnalysisStatus.COMPLETED, 100, 'complete', 'Analysis complete');
+      this.analysisGateway.emitAnalysisCompleted(analysisId, {
+        progress: 100,
+        thumbnailPath,
+      });
       this.logger.log(`Analysis ${analysisId} completed successfully`);
     } catch (error) {
       this.logger.error(`Failed to save analysis results: ${error.message}`);
@@ -188,10 +255,73 @@ export class AnalysisService {
     }
   }
 
+  private async resolveThumbnailPath(
+    analysisId: string,
+    responseData: unknown,
+    insights: unknown[],
+  ): Promise<string | null> {
+    const remoteImage =
+      this.findFirstInsightImage(insights) ??
+      this.findFirstInsightImage((responseData as { results?: unknown })?.results) ??
+      this.findFirstInsightImage(responseData);
+
+    if (remoteImage) {
+      return remoteImage;
+    }
+
+    try {
+      const thumbDir = path.join(this.uploadDir, 'thumbnails');
+      await fs.mkdir(thumbDir, { recursive: true });
+      const thumbPath = path.join(thumbDir, `${analysisId}.svg`);
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180"><rect width="320" height="180" fill="#111827"/><rect x="120" y="55" width="80" height="50" rx="6" fill="#1f2937" stroke="#374151"/><polygon points="150,70 150,90 168,80" fill="#9ca3af"/><text x="160" y="130" text-anchor="middle" fill="#9ca3af" font-family="sans-serif" font-size="12">Analysis Preview</text></svg>`;
+      await fs.writeFile(thumbPath, svg, 'utf8');
+      return thumbPath;
+    } catch (error) {
+      this.logger.warn(`Failed to write thumbnail placeholder: ${(error as Error).message}`);
+      return null;
+    }
+  }
+
+  private findFirstInsightImage(data: unknown): string | null {
+    if (!data) {
+      return null;
+    }
+
+    if (Array.isArray(data)) {
+      for (const item of data) {
+        const found = this.findFirstInsightImage(item);
+        if (found) {
+          return found;
+        }
+      }
+      return null;
+    }
+
+    if (typeof data === 'object') {
+      const record = data as Record<string, unknown>;
+      for (const key of ['image_url', 'imageUrl', 'thumbnail_url', 'thumbnailUrl', 'frame_url']) {
+        const value = record[key];
+        if (typeof value === 'string' && value.trim()) {
+          return value.trim();
+        }
+      }
+
+      for (const value of Object.values(record)) {
+        const found = this.findFirstInsightImage(value);
+        if (found) {
+          return found;
+        }
+      }
+    }
+
+    return null;
+  }
+
   private async handleAnalysisError(
     analysisId: string,
     videoFilePath: string,
     error: any,
+    deleteVideoOnFailure = true,
   ) {
     try {
       await this.prisma.analysis.update({
@@ -205,8 +335,9 @@ export class AnalysisService {
           },
         },
       });
+      this.analysisGateway.emitAnalysisFailed(analysisId, error.message);
 
-      if (videoFilePath) {
+      if (videoFilePath && deleteVideoOnFailure) {
         try {
           await fs.unlink(videoFilePath);
           this.logger.log(`Cleaned up failed analysis video: ${videoFilePath}`);
@@ -239,6 +370,14 @@ export class AnalysisService {
       where.teamId = query.teamId;
     }
 
+    if (query.tag) {
+      where.tags = {
+        array_contains: query.tag,
+      };
+    }
+
+    const orderBy = this.resolveSortOrder(query.sort);
+
     const [analyses, total] = await Promise.all([
       this.prisma.analysis.findMany({
         where,
@@ -258,7 +397,7 @@ export class AnalysisService {
             },
           },
         },
-        orderBy: { createdAt: 'desc' },
+        orderBy,
         skip: query.skip || 0,
         take: query.limit || 10,
       }),
@@ -268,6 +407,8 @@ export class AnalysisService {
     return {
       analyses: analyses.map((analysis) => ({
         ...analysis,
+        tags: this.normalizeTags(analysis.tags),
+        thumbnailPath: analysis.thumbnailPath,
         insightsCount: analysis._count.insights,
         predictionsCount: analysis._count.predictions,
         commentsCount: analysis._count.comments,
@@ -277,6 +418,209 @@ export class AnalysisService {
       skip: query.skip || 0,
       limit: query.limit || 10,
       hasMore: (query.skip || 0) + (query.limit || 10) < total,
+    };
+  }
+
+  private extractReportMetrics(
+    results: unknown,
+    metadata: unknown,
+    counts: { insights: number; predictions: number; comments: number },
+  ) {
+    const data = (results ?? {}) as Record<string, unknown>;
+    const meta = (metadata ?? {}) as Record<string, unknown>;
+    const basic = (data.basic_analysis ?? data.basicAnalysis ?? {}) as Record<string, unknown>;
+    const summary = (basic.summary ?? data.summary ?? {}) as Record<string, unknown>;
+
+    return {
+      insights_count: counts.insights,
+      predictions_count: counts.predictions,
+      comments_count: counts.comments,
+      event_count: Number(summary.total_events ?? summary.events ?? data.event_count ?? 0) || undefined,
+      pass_count: Number(summary.passes ?? summary.pass_count ?? 0) || undefined,
+      shot_count: Number(summary.shots ?? summary.shot_count ?? 0) || undefined,
+      processing_time_ms: meta.processingTime
+        ? Number(meta.processingTime)
+        : meta.processing_time_ms
+          ? Number(meta.processing_time_ms)
+          : undefined,
+    };
+  }
+
+  async getReports(
+    userId: string,
+    query: { from?: string; to?: string; status?: string; skip?: number; limit?: number },
+  ) {
+    const where: Record<string, unknown> = { userId };
+
+    if (query.status) {
+      where.status = query.status;
+    }
+
+    if (query.from || query.to) {
+      const createdAt: Record<string, Date> = {};
+      if (query.from) {
+        const from = new Date(query.from);
+        if (!Number.isNaN(from.getTime())) {
+          createdAt.gte = from;
+        }
+      }
+      if (query.to) {
+        const to = new Date(query.to);
+        if (!Number.isNaN(to.getTime())) {
+          to.setHours(23, 59, 59, 999);
+          createdAt.lte = to;
+        }
+      }
+      if (Object.keys(createdAt).length > 0) {
+        where.createdAt = createdAt;
+      }
+    }
+
+    const skip = query.skip ?? 0;
+    const limit = Math.min(Math.max(query.limit ?? 20, 1), 100);
+
+    const [analyses, total, statusGroups] = await Promise.all([
+      this.prisma.analysis.findMany({
+        where,
+        include: {
+          team: {
+            select: { id: true, name: true, league: true },
+          },
+          _count: {
+            select: { insights: true, predictions: true, comments: true },
+          },
+        },
+        orderBy: { completedAt: 'desc' },
+        skip,
+        take: limit,
+      }),
+      this.prisma.analysis.count({ where }),
+      this.prisma.analysis.groupBy({
+        by: ['status'],
+        where: { userId, ...(query.from || query.to ? { createdAt: where.createdAt } : {}) },
+        _count: { status: true },
+      }),
+    ]);
+
+    const statusCounts = Object.fromEntries(
+      statusGroups.map((g) => [g.status, g._count.status]),
+    );
+
+    const processingTimes = analyses
+      .map((a) => {
+        const meta = (a.analysisMetadata ?? {}) as Record<string, unknown>;
+        const ms = meta.processingTime ?? meta.processing_time_ms;
+        return ms ? Number(ms) : null;
+      })
+      .filter((v): v is number => v != null && Number.isFinite(v));
+
+    const summary = {
+      total,
+      completed: statusCounts.completed ?? 0,
+      failed: statusCounts.failed ?? 0,
+      processing: (statusCounts.processing ?? 0) + (statusCounts.pending ?? 0),
+      avg_processing_time_ms:
+        processingTimes.length > 0
+          ? Math.round(processingTimes.reduce((a, b) => a + b, 0) / processingTimes.length)
+          : null,
+    };
+
+    const reports = analyses.map((analysis) => ({
+      id: analysis.id,
+      title: analysis.title,
+      description: analysis.description,
+      status: analysis.status,
+      thumbnailPath: analysis.thumbnailPath,
+      team: analysis.team,
+      created_at: analysis.createdAt.toISOString(),
+      completed_at: analysis.completedAt?.toISOString() ?? null,
+      metrics: this.extractReportMetrics(
+        analysis.results,
+        analysis.analysisMetadata,
+        analysis._count,
+      ),
+    }));
+
+    return {
+      reports,
+      summary,
+      skip,
+      limit,
+      hasMore: skip + limit < total,
+    };
+  }
+
+  async compareAnalyses(ids: string[], userId: string) {
+    if (ids.length !== 2) {
+      throw new BadRequestException('Exactly 2 analysis IDs are required for comparison');
+    }
+
+    const uniqueIds = [...new Set(ids)];
+    if (uniqueIds.length !== 2) {
+      throw new BadRequestException('Analysis IDs must be distinct');
+    }
+
+    const analyses = await this.prisma.analysis.findMany({
+      where: {
+        id: { in: uniqueIds },
+        userId,
+      },
+      include: {
+        team: {
+          select: { id: true, name: true, league: true },
+        },
+        _count: {
+          select: { insights: true, predictions: true, comments: true },
+        },
+      },
+    });
+
+    if (analyses.length !== 2) {
+      const foundIds = new Set(analyses.map((a) => a.id));
+      const missing = uniqueIds.filter((id) => !foundIds.has(id));
+      throw new NotFoundException(`Analysis not found or not owned: ${missing.join(', ')}`);
+    }
+
+    const ordered = uniqueIds.map((id) => analyses.find((a) => a.id === id)!);
+    const snapshots = ordered.map((analysis) => ({
+      id: analysis.id,
+      title: analysis.title,
+      status: analysis.status,
+      team: analysis.team,
+      created_at: analysis.createdAt.toISOString(),
+      completed_at: analysis.completedAt?.toISOString() ?? null,
+      metrics: this.extractReportMetrics(
+        analysis.results,
+        analysis.analysisMetadata,
+        analysis._count,
+      ),
+    }));
+
+    const [left, right] = snapshots;
+    const metricKeys = new Set([
+      ...Object.keys(left.metrics),
+      ...Object.keys(right.metrics),
+    ]);
+
+    const diff: Record<string, { left: number | undefined; right: number | undefined; delta: number | null }> = {};
+    for (const key of metricKeys) {
+      const leftVal = left.metrics[key as keyof typeof left.metrics];
+      const rightVal = right.metrics[key as keyof typeof right.metrics];
+      const leftNum = typeof leftVal === 'number' ? leftVal : undefined;
+      const rightNum = typeof rightVal === 'number' ? rightVal : undefined;
+      diff[key] = {
+        left: leftNum,
+        right: rightNum,
+        delta:
+          leftNum != null && rightNum != null
+            ? Math.round((rightNum - leftNum) * 100) / 100
+            : null,
+      };
+    }
+
+    return {
+      analyses: snapshots,
+      diff,
     };
   }
 
@@ -333,7 +677,139 @@ export class AnalysisService {
       throw new NotFoundException('Analysis not found');
     }
 
-    return analysis;
+    return {
+      ...analysis,
+      tags: this.normalizeTags(analysis.tags),
+    };
+  }
+
+  async updateTags(id: string, dto: UpdateAnalysisTagsDto, userId: string) {
+    const analysis = await this.prisma.analysis.findFirst({
+      where: { id, userId },
+    });
+
+    if (!analysis) {
+      throw new NotFoundException('Analysis not found');
+    }
+
+    const tags = [
+      ...new Set(
+        dto.tags
+          .map((tag) => tag.trim().toLowerCase())
+          .filter(Boolean),
+      ),
+    ];
+
+    const updated = await this.prisma.analysis.update({
+      where: { id },
+      data: {
+        tags,
+        updatedAt: new Date(),
+      },
+    });
+
+    return {
+      ...updated,
+      tags: this.normalizeTags(updated.tags),
+    };
+  }
+
+  private normalizeTags(value: unknown): string[] {
+    if (!Array.isArray(value)) {
+      return [];
+    }
+    return value.filter((tag): tag is string => typeof tag === 'string');
+  }
+
+  private sanitizeTagList(tags: string[] | undefined): string[] {
+    if (!tags?.length) {
+      return [];
+    }
+    return [
+      ...new Set(
+        tags
+          .map((tag) => tag.trim().toLowerCase())
+          .filter(Boolean),
+      ),
+    ];
+  }
+
+  async batchUpdateTags(
+    dto: BatchUpdateAnalysisTagsDto,
+    userId: string,
+  ) {
+    const addTags = this.sanitizeTagList(dto.addTags);
+    const removeTags = new Set(this.sanitizeTagList(dto.removeTags));
+
+    if (addTags.length === 0 && removeTags.size === 0) {
+      throw new BadRequestException('At least one of addTags or removeTags is required');
+    }
+
+    const uniqueIds = [...new Set(dto.ids)];
+    const owned = await this.prisma.analysis.findMany({
+      where: { id: { in: uniqueIds }, userId },
+      select: { id: true, tags: true },
+    });
+
+    const ownedIds = new Set(owned.map((a) => a.id));
+    const notFound = uniqueIds.filter((id) => !ownedIds.has(id));
+
+    const updated: Array<{ id: string; tags: string[] }> = [];
+
+    for (const analysis of owned) {
+      const current = new Set(this.normalizeTags(analysis.tags));
+      for (const tag of removeTags) {
+        current.delete(tag);
+      }
+      for (const tag of addTags) {
+        current.add(tag);
+      }
+      const tags = [...current];
+
+      const row = await this.prisma.analysis.update({
+        where: { id: analysis.id },
+        data: { tags, updatedAt: new Date() },
+        select: { id: true, tags: true },
+      });
+
+      updated.push({
+        id: row.id,
+        tags: this.normalizeTags(row.tags),
+      });
+    }
+
+    return {
+      message: 'Batch tag update completed',
+      updated,
+      notFound,
+    };
+  }
+
+  async getPopularTags(userId: string, limit = 20) {
+    const take = Math.min(Math.max(limit, 1), 100);
+    const analyses = await this.prisma.analysis.findMany({
+      where: { userId },
+      select: { tags: true },
+    });
+
+    const counts = new Map<string, number>();
+    for (const analysis of analyses) {
+      for (const tag of this.normalizeTags(analysis.tags)) {
+        const normalized = tag.trim().toLowerCase();
+        if (!normalized) continue;
+        counts.set(normalized, (counts.get(normalized) ?? 0) + 1);
+      }
+    }
+
+    const tags = [...counts.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, take)
+      .map(([tag, count]) => ({ tag, count }));
+
+    return {
+      tags,
+      total: counts.size,
+    };
   }
 
   async update(id: string, updateAnalysisDto: UpdateAnalysisDto, userId: string) {
@@ -380,6 +856,37 @@ export class AnalysisService {
       throw new NotFoundException('Analysis not found');
     }
 
+    await this.deleteAnalysisRecord(analysis);
+
+    return { message: 'Analysis deleted successfully' };
+  }
+
+  async batchRemove(ids: string[], userId: string) {
+    if (!ids?.length) {
+      throw new BadRequestException('ids array is required');
+    }
+
+    const uniqueIds = [...new Set(ids)];
+    const owned = await this.prisma.analysis.findMany({
+      where: { id: { in: uniqueIds }, userId },
+      select: { id: true, videoFilePath: true },
+    });
+
+    const ownedIds = new Set(owned.map((a) => a.id));
+    const notFound = uniqueIds.filter((id) => !ownedIds.has(id));
+
+    for (const analysis of owned) {
+      await this.deleteAnalysisRecord(analysis);
+    }
+
+    return {
+      message: 'Batch delete completed',
+      deleted: owned.map((a) => a.id),
+      notFound,
+    };
+  }
+
+  private async deleteAnalysisRecord(analysis: { id: string; videoFilePath: string | null }) {
     if (analysis.videoFilePath) {
       try {
         await fs.unlink(analysis.videoFilePath);
@@ -389,10 +896,8 @@ export class AnalysisService {
     }
 
     await this.prisma.analysis.delete({
-      where: { id },
+      where: { id: analysis.id },
     });
-
-    return { message: 'Analysis deleted successfully' };
   }
 
   async getStatus(id: string, userId: string) {
@@ -417,6 +922,432 @@ export class AnalysisService {
 
   async pollStatus(id: string, userId: string) {
     return this.getStatus(id, userId);
+  }
+
+  async getVideoStream(id: string, userId: string, rangeHeader?: string) {
+    const { resolvedPath, contentType, fileName } = await this.resolveVideoFile(id, userId);
+    const stat = await fs.stat(resolvedPath);
+    const fileSize = stat.size;
+
+    if (!rangeHeader) {
+      return {
+        statusCode: 200,
+        stream: fsSync.createReadStream(resolvedPath),
+        contentType,
+        fileName,
+        contentLength: fileSize,
+        contentRange: undefined as string | undefined,
+      };
+    }
+
+    const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+    if (!match) {
+      throw new BadRequestException('Invalid Range header');
+    }
+
+    const start = match[1] ? parseInt(match[1], 10) : 0;
+    const end = match[2] ? parseInt(match[2], 10) : fileSize - 1;
+
+    if (Number.isNaN(start) || Number.isNaN(end) || start > end || start >= fileSize) {
+      throw new BadRequestException('Invalid Range header');
+    }
+
+    const clampedEnd = Math.min(end, fileSize - 1);
+    const chunkSize = clampedEnd - start + 1;
+
+    return {
+      statusCode: 206,
+      stream: fsSync.createReadStream(resolvedPath, { start, end: clampedEnd }),
+      contentType,
+      fileName,
+      contentLength: chunkSize,
+      contentRange: `bytes ${start}-${clampedEnd}/${fileSize}`,
+    };
+  }
+
+  async getThumbnail(id: string, userId: string) {
+    const analysis = await this.prisma.analysis.findFirst({
+      where: {
+        id,
+        OR: [
+          { userId },
+          { isPublic: true },
+          {
+            collaborators: {
+              some: {
+                userId,
+                status: 'accepted',
+              },
+            },
+          },
+        ],
+      },
+      select: {
+        id: true,
+        thumbnailPath: true,
+      },
+    });
+
+    if (!analysis) {
+      throw new NotFoundException('Analysis not found');
+    }
+
+    if (!analysis.thumbnailPath) {
+      throw new NotFoundException('No thumbnail for this analysis');
+    }
+
+    if (/^https?:\/\//i.test(analysis.thumbnailPath)) {
+      return { type: 'redirect' as const, url: analysis.thumbnailPath };
+    }
+
+    const resolvedPath = path.resolve(analysis.thumbnailPath);
+    const uploadRoot = path.resolve(this.uploadDir);
+    if (!resolvedPath.startsWith(uploadRoot)) {
+      throw new BadRequestException('Invalid thumbnail path');
+    }
+
+    try {
+      await fs.access(resolvedPath);
+    } catch {
+      throw new NotFoundException('Thumbnail file not found on disk');
+    }
+
+    const ext = path.extname(resolvedPath).toLowerCase();
+    const mimeTypes: Record<string, string> = {
+      '.svg': 'image/svg+xml',
+      '.png': 'image/png',
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.webp': 'image/webp',
+      '.gif': 'image/gif',
+    };
+
+    return {
+      type: 'file' as const,
+      path: resolvedPath,
+      contentType: mimeTypes[ext] || 'application/octet-stream',
+      fileName: path.basename(resolvedPath),
+    };
+  }
+
+  private async resolveVideoFile(id: string, userId: string) {
+    const analysis = await this.prisma.analysis.findFirst({
+      where: {
+        id,
+        OR: [
+          { userId },
+          { isPublic: true },
+          {
+            collaborators: {
+              some: {
+                userId,
+                status: 'accepted',
+              },
+            },
+          },
+        ],
+      },
+      select: {
+        id: true,
+        videoFilePath: true,
+      },
+    });
+
+    if (!analysis) {
+      throw new NotFoundException('Analysis not found');
+    }
+
+    if (!analysis.videoFilePath) {
+      throw new NotFoundException('No video uploaded for this analysis');
+    }
+
+    const resolvedPath = path.resolve(analysis.videoFilePath);
+    const uploadRoot = path.resolve(this.uploadDir);
+    if (!resolvedPath.startsWith(uploadRoot)) {
+      throw new BadRequestException('Invalid video path');
+    }
+
+    try {
+      await fs.access(resolvedPath);
+    } catch {
+      throw new NotFoundException('Video file not found on disk');
+    }
+
+    const ext = path.extname(resolvedPath).toLowerCase();
+    const mimeTypes: Record<string, string> = {
+      '.mp4': 'video/mp4',
+      '.webm': 'video/webm',
+      '.mov': 'video/quicktime',
+      '.avi': 'video/x-msvideo',
+      '.mkv': 'video/x-matroska',
+    };
+
+    return {
+      resolvedPath,
+      contentType: mimeTypes[ext] || 'application/octet-stream',
+      fileName: path.basename(resolvedPath),
+    };
+  }
+
+  async createShareLink(
+    analysisId: string,
+    userId: string,
+    options?: { expires_in_days?: number },
+  ) {
+    const analysis = await this.prisma.analysis.findFirst({
+      where: { id: analysisId, userId },
+      select: { id: true, title: true, status: true },
+    });
+
+    if (!analysis) {
+      throw new NotFoundException('Analysis not found');
+    }
+
+    const expiresInDays = options?.expires_in_days ?? 30;
+    const expiresAt = new Date();
+    expiresAt.setDate(expiresAt.getDate() + expiresInDays);
+
+    const token = randomBytes(24).toString('base64url');
+    const shareLink = await this.prisma.analysisShareLink.create({
+      data: {
+        analysisId,
+        token,
+        createdBy: userId,
+        expiresAt,
+      },
+    });
+
+    const apiPrefix = this.configService.get<string>('apiPrefix') || 'api/v1';
+    const publicBase =
+      this.configService.get<string>('qstash.callbackBaseUrl') ||
+      process.env.PUBLIC_API_URL ||
+      `http://localhost:${this.configService.get<number>('port') || 3001}`;
+    const path = `/${apiPrefix}/analyses/shared/${token}`;
+
+    return {
+      token: shareLink.token,
+      url: `${publicBase.replace(/\/$/, '')}${path}`,
+      expires_at: shareLink.expiresAt?.toISOString() ?? null,
+      read_only: true,
+    };
+  }
+
+  async getSharedByToken(token: string) {
+    const shareLink = await this.prisma.analysisShareLink.findUnique({
+      where: { token },
+      include: {
+        analysis: {
+          include: {
+            user: {
+              select: {
+                id: true,
+                username: true,
+                firstName: true,
+                lastName: true,
+              },
+            },
+            team: {
+              select: {
+                id: true,
+                name: true,
+                league: true,
+                country: true,
+              },
+            },
+            insights: {
+              orderBy: { createdAt: 'desc' },
+            },
+            predictions: {
+              orderBy: { createdAt: 'desc' },
+            },
+          },
+        },
+      },
+    });
+
+    if (!shareLink || shareLink.revokedAt) {
+      throw new NotFoundException('Shared analysis not found');
+    }
+
+    if (shareLink.expiresAt && shareLink.expiresAt < new Date()) {
+      throw new ForbiddenException('Share link has expired');
+    }
+
+    const { analysis } = shareLink;
+    return {
+      id: analysis.id,
+      title: analysis.title,
+      description: analysis.description,
+      status: analysis.status,
+      progress: analysis.progress,
+      results: analysis.results,
+      analysis_metadata: analysis.analysisMetadata,
+      completed_at: analysis.completedAt?.toISOString() ?? null,
+      created_at: analysis.createdAt.toISOString(),
+      user: analysis.user,
+      team: analysis.team,
+      insights: analysis.insights,
+      predictions: analysis.predictions,
+      read_only: true,
+    };
+  }
+
+  async listShareLinks(analysisId: string, userId: string) {
+    const analysis = await this.prisma.analysis.findFirst({
+      where: { id: analysisId, userId },
+      select: { id: true },
+    });
+
+    if (!analysis) {
+      throw new NotFoundException('Analysis not found');
+    }
+
+    const now = new Date();
+    const links = await this.prisma.analysisShareLink.findMany({
+      where: {
+        analysisId,
+        revokedAt: null,
+        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const apiPrefix = this.configService.get<string>('apiPrefix') || 'api/v1';
+    const publicBase =
+      this.configService.get<string>('qstash.callbackBaseUrl') ||
+      process.env.PUBLIC_API_URL ||
+      `http://localhost:${this.configService.get<number>('port') || 3001}`;
+
+    return links.map((link) => ({
+      id: link.id,
+      token: link.token,
+      url: `${publicBase.replace(/\/$/, '')}/${apiPrefix}/analyses/shared/${link.token}`,
+      expires_at: link.expiresAt?.toISOString() ?? null,
+      created_at: link.createdAt.toISOString(),
+      read_only: true,
+    }));
+  }
+
+  async revokeShareLink(analysisId: string, shareId: string, userId: string) {
+    const analysis = await this.prisma.analysis.findFirst({
+      where: { id: analysisId, userId },
+      select: { id: true },
+    });
+
+    if (!analysis) {
+      throw new NotFoundException('Analysis not found');
+    }
+
+    const link = await this.prisma.analysisShareLink.findFirst({
+      where: { id: shareId, analysisId },
+    });
+
+    if (!link || link.revokedAt) {
+      throw new NotFoundException('Share link not found');
+    }
+
+    await this.prisma.analysisShareLink.update({
+      where: { id: shareId },
+      data: { revokedAt: new Date() },
+    });
+
+    return { revoked: true, id: shareId };
+  }
+
+  async reprocess(analysisId: string, userId: string) {
+    const analysis = await this.prisma.analysis.findFirst({
+      where: { id: analysisId, userId },
+      select: { id: true, videoFilePath: true, status: true },
+    });
+
+    if (!analysis) {
+      throw new NotFoundException('Analysis not found');
+    }
+
+    if (!analysis.videoFilePath) {
+      throw new BadRequestException('No video uploaded for this analysis');
+    }
+
+    if (analysis.status === AnalysisStatus.PROCESSING) {
+      throw new BadRequestException('Analysis is already processing');
+    }
+
+    const resolvedPath = path.resolve(analysis.videoFilePath);
+    try {
+      await fs.access(resolvedPath);
+    } catch {
+      throw new NotFoundException('Video file not found on disk');
+    }
+
+    await this.prisma.$transaction([
+      this.prisma.tacticalInsight.deleteMany({ where: { analysisId } }),
+      this.prisma.analysis.update({
+        where: { id: analysisId },
+        data: {
+          status: AnalysisStatus.PENDING,
+          progress: 0,
+          results: null,
+          thumbnailPath: null,
+          completedAt: null,
+        },
+      }),
+    ]);
+
+    this.emitProgress(analysisId, AnalysisStatus.PENDING, 5, 'upload', 'Reprocess queued');
+    this.processAnalysisAsync(analysisId, resolvedPath, { deleteVideoOnFailure: false });
+
+    return {
+      id: analysisId,
+      status: AnalysisStatus.PENDING,
+      message: 'Re-analysis started',
+    };
+  }
+
+  private async assertAnalysisAccess(analysisId: string, userId: string) {
+    const analysis = await this.prisma.analysis.findFirst({
+      where: {
+        id: analysisId,
+        OR: [
+          { userId },
+          { isPublic: true },
+          {
+            collaborators: {
+              some: {
+                userId,
+                status: 'accepted',
+              },
+            },
+          },
+        ],
+      },
+      select: { id: true },
+    });
+
+    if (!analysis) {
+      throw new NotFoundException('Analysis not found');
+    }
+  }
+
+  async getMarkers(analysisId: string, userId: string) {
+    await this.assertAnalysisAccess(analysisId, userId);
+    return this.markersService.getMarkers(analysisId);
+  }
+
+  async testWebhook(analysisId: string, userId: string, payload: Record<string, unknown>) {
+    await this.assertAnalysisAccess(analysisId, userId);
+
+    this.logger.log(
+      `Webhook test received for analysis ${analysisId}: ${JSON.stringify(payload)}`,
+    );
+
+    return {
+      accepted: true,
+      analysis_id: analysisId,
+      registered: false,
+      message: 'Webhook test logged; delivery integrations not yet configured',
+      received_at: new Date().toISOString(),
+      payload_keys: Object.keys(payload ?? {}),
+    };
   }
 }
 

@@ -6,15 +6,12 @@ import {
   HttpStatus,
   Param,
   Post,
-  UseGuards,
 } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
-import { QStashSignatureGuard } from '../qstash/qstash-signature.guard';
 import {
   EnqueueAllJobsDto,
   EnqueueLeagueJobDto,
   ScheduleUnderstatJobsDto,
-  UnderstatJobRunDto,
 } from './dto/understat-job.dto';
 import { UnderstatJobsService } from './understat-jobs.service';
 
@@ -37,6 +34,7 @@ export class UnderstatJobsController {
     return {
       qstashEnabled: this.jobsService.isQStashEnabled(),
       callbackBaseUrl: callbackBase ?? null,
+      webhookPath: '/stats/jobs/run',
       schedules: schedules.map((s: { scheduleId?: string; cron?: string; destination?: string }) => ({
         scheduleId: s.scheduleId,
         cron: s.cron,
@@ -86,15 +84,5 @@ export class UnderstatJobsController {
       dto.slug,
       dto.season,
     );
-  }
-
-  @Post('run')
-  @HttpCode(HttpStatus.OK)
-  @UseGuards(QStashSignatureGuard)
-  @ApiOperation({
-    summary: 'QStash webhook — executes queued scrape jobs (do not call manually)',
-  })
-  run(@Body() payload: UnderstatJobRunDto) {
-    return this.jobsService.runJob(payload);
   }
 }

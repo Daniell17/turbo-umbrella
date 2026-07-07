@@ -5,6 +5,11 @@ import { firstValueFrom } from 'rxjs';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Inject } from '@nestjs/common';
 import { Cache } from 'cache-manager';
+import { StatsQueryService } from '../../domains/stats-warehouse/stats-query.service';
+import {
+  ALL_INGESTION_LEAGUES,
+  findLeagueBySlug,
+} from '../../shared/config/leagues.config';
 import {
   LiveMatchesResponseDto,
   GetLiveMatchesQueryDto,
@@ -25,16 +30,24 @@ import {
 
 /** Map legacy league IDs to Football-Data.org competition codes */
 const LEAGUE_CODE_MAP: Record<number, string> = {
+  2: 'CL',    // Champions League
+  3: 'EL',    // Europa League
   39: 'PL',   // Premier League
   40: 'ELC',  // Championship
   61: 'FL1',  // Ligue 1
+  71: 'BSA',  // Brasileirão
   78: 'BL1',  // Bundesliga
   88: 'DED',  // Eredivisie
   94: 'PPL',  // Primeira Liga
+  119: 'DSU', // Danish Superliga
   135: 'SA',  // Serie A
   140: 'PD',  // La Liga
+  144: 'BJL', // Belgian Pro League
+  179: 'SPL', // Scottish Premiership
   203: 'SL',  // Super Lig
+  218: 'ABL', // Austrian Bundesliga
   253: 'MLS', // MLS
+  262: 'MX',  // Liga MX
 };
 
 @Injectable()
@@ -49,6 +62,7 @@ export class FootballService {
   constructor(
     private readonly httpService: HttpService,
     private readonly configService: ConfigService,
+    private readonly statsQuery: StatsQueryService,
     @Inject(CACHE_MANAGER) private cacheManager: Cache,
   ) {
     this.baseUrl = this.configService.get<string>('footballData.baseUrl');
@@ -64,6 +78,17 @@ export class FootballService {
     return headers;
   }
 
+  private throwRateLimitExceeded(resetAt: number): never {
+    const retryAfter = Math.max(1, Math.ceil((resetAt - Date.now()) / 1000));
+    throw new HttpException(
+      {
+        message: 'Football-Data.org rate limit exceeded. Please try again later.',
+        retryAfter,
+      },
+      HttpStatus.TOO_MANY_REQUESTS,
+    );
+  }
+
   private checkRateLimit(apiKey: string): void {
     const now = Date.now();
     const limit = this.rateLimitMap.get(apiKey);
@@ -71,10 +96,7 @@ export class FootballService {
     if (limit) {
       if (now < limit.resetAt) {
         if (limit.count >= 10) {
-          throw new HttpException(
-            'Rate limit exceeded. Please try again later.',
-            HttpStatus.TOO_MANY_REQUESTS,
-          );
+          this.throwRateLimitExceeded(limit.resetAt);
         }
         limit.count += 1;
       } else {
@@ -84,6 +106,27 @@ export class FootballService {
     } else {
       this.rateLimitMap.set(apiKey, { count: 1, resetAt: now + 60000 });
     }
+  }
+
+  getUpstreamRateLimitStatus(): { limit: number; remaining: number; reset: number } {
+    const max = 10;
+    const now = Date.now();
+    const key = this.apiKey || 'anonymous';
+    const entry = this.rateLimitMap.get(key);
+
+    if (!entry || now >= entry.resetAt) {
+      return {
+        limit: max,
+        remaining: max,
+        reset: Math.ceil((now + 60000) / 1000),
+      };
+    }
+
+    return {
+      limit: max,
+      remaining: Math.max(0, max - entry.count),
+      reset: Math.ceil(entry.resetAt / 1000),
+    };
   }
 
   /** Build our gateway response shape so existing clients keep working */
@@ -137,8 +180,15 @@ export class FootballService {
       this.logger.error(`Football-Data request failed: ${error?.message}`, error?.stack);
 
       if (error?.response?.status === HttpStatus.TOO_MANY_REQUESTS) {
+        const retryAfterHeader = error?.response?.headers?.['retry-after'];
+        const retryAfter = retryAfterHeader
+          ? parseInt(String(retryAfterHeader), 10) || 60
+          : 60;
         throw new HttpException(
-          'Rate limit exceeded. Please try again later.',
+          {
+            message: 'Football-Data.org rate limit exceeded. Please try again later.',
+            retryAfter,
+          },
           HttpStatus.TOO_MANY_REQUESTS,
         );
       }
@@ -403,6 +453,27 @@ export class FootballService {
     return this.toLiveResponse(Array.isArray(standings) ? standings : [standings], { leagueId, season });
   }
 
+  /** Normalize Football-Data scorers to API-Sports Player shape for frontend stats page */
+  private normalizeScorerEntry(entry: Record<string, unknown>): Record<string, unknown> {
+    const player = (entry.player ?? {}) as Record<string, unknown>;
+    const team = (entry.team ?? {}) as Record<string, unknown>;
+    const goals = Number(entry.goals ?? 0);
+    const assists = Number(entry.assists ?? 0);
+    return {
+      player: {
+        id: player.id,
+        name: player.name ?? player.lastName,
+        photo: null,
+      },
+      statistics: [
+        {
+          team: { id: team.id, name: team.name ?? team.shortName },
+          goals: { total: goals, assists },
+        },
+      ],
+    };
+  }
+
   async getTopScorers(leagueId: number, season: number): Promise<any> {
     this.logger.log(`Fetching top scorers for league ${leagueId}, season ${season} (Football-Data.org)`);
     const code = LEAGUE_CODE_MAP[Number(leagueId)];
@@ -412,7 +483,13 @@ export class FootballService {
     const data = await this.makeApiRequest<{ scorers?: any[] }>(
       `/competitions/${code}/scorers?season=${season}&limit=20`,
     ).catch(() => ({ scorers: [] }));
-    const list = (data?.scorers ?? []) as any[];
+    const list = ((data?.scorers ?? []) as Record<string, unknown>[])
+      .map((entry) => this.normalizeScorerEntry(entry))
+      .sort(
+        (a, b) =>
+          Number((b.statistics as any[])?.[0]?.goals?.total ?? 0) -
+          Number((a.statistics as any[])?.[0]?.goals?.total ?? 0),
+      );
     return this.toLiveResponse(list, { leagueId, season });
   }
 
@@ -423,9 +500,216 @@ export class FootballService {
       return this.toLiveResponse([], { leagueId, season });
     }
     const data = await this.makeApiRequest<{ scorers?: any[] }>(
-      `/competitions/${code}/scorers?season=${season}&limit=20`,
+      `/competitions/${code}/scorers?season=${season}&limit=50`,
     ).catch(() => ({ scorers: [] }));
-    const list = (data?.scorers ?? []) as any[];
+    const list = ((data?.scorers ?? []) as Record<string, unknown>[])
+      .map((entry) => this.normalizeScorerEntry(entry))
+      .filter((p) => Number((p.statistics as any[])?.[0]?.goals?.assists ?? 0) > 0)
+      .sort(
+        (a, b) =>
+          Number((b.statistics as any[])?.[0]?.goals?.assists ?? 0) -
+          Number((a.statistics as any[])?.[0]?.goals?.assists ?? 0),
+      )
+      .slice(0, 20);
     return this.toLiveResponse(list, { leagueId, season });
   }
+
+  private extractStandingsTable(standingsResponse: any): any[] {
+    const raw = standingsResponse?.response ?? [];
+    if (!Array.isArray(raw) || raw.length === 0) return [];
+    const first = raw[0];
+    if (first?.table) return first.table;
+    if (first?.standings) {
+      const nested = first.standings;
+      if (Array.isArray(nested) && nested[0]?.table) return nested[0].table;
+    }
+    if (Array.isArray(first)) return first;
+    return raw.flatMap((group: any) => group?.table ?? []);
+  }
+
+  private summarizeStandings(table: any[], take = 5) {
+    const rows = table
+      .map((row: any) => {
+        const team = row?.team ?? {};
+        return {
+          position: row?.position ?? row?.rank,
+          team_id: team?.id,
+          team_name: team?.name ?? team?.shortName,
+          played: row?.playedGames ?? row?.played,
+          points: row?.points ?? 0,
+          goal_difference: row?.goalDifference ?? 0,
+        };
+      })
+      .filter((r) => r.team_name)
+      .sort((a, b) => (a.position ?? 99) - (b.position ?? 99));
+
+    return {
+      count: rows.length,
+      top: rows.slice(0, take),
+      bottom: rows.length > take ? rows.slice(-take).reverse() : [],
+    };
+  }
+
+  async getMatchDay(query: {
+    league?: number;
+    season?: number;
+    timezone?: string;
+  }) {
+    const leagueId = query.league != null ? Number(query.league) : 39;
+    const season = query.season != null ? Number(query.season) : this.getCurrentSeasonYear();
+    const date = new Date().toISOString().split('T')[0];
+
+    const [live, today, standings] = await Promise.all([
+      this.getLiveMatches({ league: String(leagueId), season: String(season), timezone: query.timezone }),
+      this.getMatchesByDate({ date, league: String(leagueId), season: String(season), timezone: query.timezone }),
+      this.getStandings(leagueId, season).catch(() => this.toLiveResponse([], { leagueId, season })),
+    ]);
+
+    const table = this.extractStandingsTable(standings);
+    const standings_summary = {
+      league_id: leagueId,
+      season,
+      ...this.summarizeStandings(table),
+    };
+
+    return {
+      date,
+      league_id: leagueId,
+      season,
+      live,
+      today,
+      standings_summary,
+    };
+  }
+
+  private resolveLeagueDefinition(league?: string) {
+    if (!league) {
+      return ALL_INGESTION_LEAGUES.find((l) => l.key === 'EPL')!;
+    }
+
+    const bySlug = findLeagueBySlug(league);
+    if (bySlug) return bySlug;
+
+    const numeric = Number(league);
+    if (Number.isFinite(numeric)) {
+      return ALL_INGESTION_LEAGUES.find((l) => l.legacyLeagueId === numeric);
+    }
+
+    return ALL_INGESTION_LEAGUES.find(
+      (l) => l.key.toLowerCase() === league.toLowerCase(),
+    );
+  }
+
+  async getStatsBundle(query: { league?: string; season?: number }) {
+    const leagueDef = this.resolveLeagueDefinition(query.league);
+    if (!leagueDef) {
+      throw new HttpException(
+        `Unknown league "${query.league}". Use a league key (e.g. EPL), code (PL), or legacy ID.`,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const leagueId = leagueDef.legacyLeagueId;
+    const season = query.season ?? this.getCurrentSeasonYear();
+    const warehouseLeague = leagueDef.key;
+
+    const [scorers, standings, goalsLeaders, xgLeaders, assistsLeaders] = await Promise.all([
+      this.getTopScorers(leagueId, season),
+      this.getStandings(leagueId, season).catch(() =>
+        this.toLiveResponse([], { leagueId, season }),
+      ),
+      this.statsQuery.getLeaders({ metric: 'goals', league: warehouseLeague, limit: 10 }).catch(() => ({
+        metric: 'goals',
+        league: warehouseLeague,
+        leaders: [],
+      })),
+      this.statsQuery.getLeaders({ metric: 'xg', league: warehouseLeague, limit: 10 }).catch(() => ({
+        metric: 'xg',
+        league: warehouseLeague,
+        leaders: [],
+      })),
+      this.statsQuery.getLeaders({ metric: 'assists', league: warehouseLeague, limit: 10 }).catch(() => ({
+        metric: 'assists',
+        league: warehouseLeague,
+        leaders: [],
+      })),
+    ]);
+
+    const table = this.extractStandingsTable(standings);
+
+    return {
+      league: {
+        key: leagueDef.key,
+        name: leagueDef.name,
+        legacy_id: leagueId,
+        football_data_code: leagueDef.footballDataCode,
+      },
+      season,
+      scorers,
+      standings_snippet: this.summarizeStandings(table, 10),
+      warehouse_leaders: {
+        goals: goalsLeaders.leaders,
+        xg: xgLeaders.leaders,
+        assists: assistsLeaders.leaders,
+      },
+      generated_at: new Date().toISOString(),
+    };
+  }
+
+  async resolveTeam(name: string, league?: string) {
+    const term = (name ?? '').trim();
+    if (!term) {
+      throw new HttpException('name query parameter is required', HttpStatus.BAD_REQUEST);
+    }
+
+    const leagueDef = this.resolveLeagueDefinition(league);
+    const warehouseLeague = leagueDef?.key;
+    const season = String(this.getCurrentSeasonYear());
+    const normalized = term.toLowerCase();
+
+    const { teams } = await this.statsQuery.searchTeams({
+      q: term,
+      league: warehouseLeague,
+      season,
+      limit: 10,
+    });
+
+    const warehouseMatch =
+      teams.find((team) => team.teamName.toLowerCase() === normalized) ??
+      teams.find((team) => team.teamName.toLowerCase().includes(normalized)) ??
+      teams[0];
+
+    let footballDataTeam: { id?: number; name?: string; logo?: string } | null = null;
+    try {
+      const fdSearch = await this.getClubsSearch(term);
+      const fdList = fdSearch.data ?? [];
+      footballDataTeam =
+        fdList.find((team: { name?: string }) => (team.name ?? '').toLowerCase() === normalized) ??
+        fdList.find((team: { name?: string }) => (team.name ?? '').toLowerCase().includes(normalized)) ??
+        fdList[0] ??
+        null;
+    } catch (error) {
+      this.logger.warn(`Football-Data fallback for resolveTeam failed: ${(error as Error).message}`);
+    }
+
+    if (!warehouseMatch && !footballDataTeam) {
+      throw new HttpException(
+        `No team found matching "${term}"${warehouseLeague ? ` in ${warehouseLeague}` : ''}`,
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    return {
+      id: warehouseMatch?.id ?? null,
+      externalId: warehouseMatch?.externalId ?? null,
+      name: warehouseMatch?.teamName ?? footballDataTeam?.name ?? term,
+      league: warehouseMatch?.league ?? warehouseLeague ?? null,
+      season: warehouseMatch?.season ?? season,
+      source: warehouseMatch ? 'warehouse' : 'football_data',
+      footballDataId: footballDataTeam?.id ?? null,
+      logo: footballDataTeam?.logo ?? null,
+      matched: Boolean(warehouseMatch),
+    };
+  }
 }
+

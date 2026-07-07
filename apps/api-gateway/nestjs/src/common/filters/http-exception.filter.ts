@@ -27,12 +27,22 @@ export class HttpExceptionFilter implements ExceptionFilter {
         ? exception.getResponse()
         : 'Internal server error';
 
+    const messageBody = typeof message === 'string' ? { message } : (message as Record<string, unknown>);
+    const retryAfter =
+      typeof messageBody === 'object' && messageBody !== null && 'retryAfter' in messageBody
+        ? messageBody.retryAfter
+        : undefined;
+
     const errorResponse = {
       statusCode: status,
       timestamp: new Date().toISOString(),
       path: request.url,
       method: request.method,
-      message: typeof message === 'string' ? message : (message as any).message || message,
+      message:
+        typeof messageBody === 'object' && messageBody !== null && 'message' in messageBody
+          ? messageBody.message
+          : message,
+      ...(retryAfter != null ? { retryAfter } : {}),
     };
 
     if (status >= 500) {
@@ -44,6 +54,10 @@ export class HttpExceptionFilter implements ExceptionFilter {
       this.logger.warn(
         `${request.method} ${request.url} - ${status} - ${errorResponse.message}`,
       );
+    }
+
+    if (retryAfter != null) {
+      response.setHeader('Retry-After', String(retryAfter));
     }
 
     response.status(status).json(errorResponse);

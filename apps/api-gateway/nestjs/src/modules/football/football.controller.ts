@@ -1,10 +1,12 @@
 import { 
   Controller, 
   Get, 
+  Header,
   Query, 
   Param, 
   ParseIntPipe, 
   UseGuards,
+  UseInterceptors,
   HttpStatus,
   HttpCode
 } from '@nestjs/common';
@@ -18,6 +20,7 @@ import {
 } from '@nestjs/swagger';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { FootballService } from './football.service';
+import { FootballRateLimitInterceptor } from './football-rate-limit.interceptor';
 import { 
   LiveMatchesResponseDto,
   GetLiveMatchesQueryDto,
@@ -30,6 +33,7 @@ import {
 @ApiTags('Football')
 @Controller('football')
 @UseGuards(ThrottlerGuard)
+@UseInterceptors(FootballRateLimitInterceptor)
 export class FootballController {
   constructor(private readonly footballService: FootballService) {}
 
@@ -72,6 +76,50 @@ export class FootballController {
   })
   async getLiveMatches(@Query() query: GetLiveMatchesQueryDto): Promise<LiveMatchesResponseDto> {
     return this.footballService.getLiveMatches(query);
+  }
+
+  @Get('match-day')
+  @Header('Cache-Control', 'public, max-age=30, stale-while-revalidate=60')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Match-day dashboard aggregate',
+    description: 'Live matches, today fixtures, and standings summary in one call',
+  })
+  @ApiQuery({ name: 'league', required: false, description: 'League ID (default 39 — Premier League)' })
+  @ApiQuery({ name: 'season', required: false, description: 'Season year' })
+  @ApiQuery({ name: 'timezone', required: false, description: 'Timezone for match times' })
+  async getMatchDay(
+    @Query('league') league?: string,
+    @Query('season') season?: string,
+    @Query('timezone') timezone?: string,
+  ) {
+    const leagueNum = league ? parseInt(league, 10) : undefined;
+    const seasonNum = season ? parseInt(season, 10) : undefined;
+    return this.footballService.getMatchDay({
+      league: Number.isFinite(leagueNum) ? leagueNum : undefined,
+      season: Number.isFinite(seasonNum) ? seasonNum : undefined,
+      timezone,
+    });
+  }
+
+  @Get('stats-bundle')
+  @Header('Cache-Control', 'public, max-age=60, stale-while-revalidate=120')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'League stats bundle for the stats page',
+    description: 'Combines top scorers, standings snippet, and warehouse leaderboards in one call',
+  })
+  @ApiQuery({ name: 'league', required: false, description: 'League key e.g. EPL (default EPL)' })
+  @ApiQuery({ name: 'season', required: false, description: 'Season start year e.g. 2025' })
+  async getStatsBundle(
+    @Query('league') league?: string,
+    @Query('season') season?: string,
+  ) {
+    const seasonNum = season ? parseInt(season, 10) : undefined;
+    return this.footballService.getStatsBundle({
+      league,
+      season: Number.isFinite(seasonNum) ? seasonNum : undefined,
+    });
   }
 
   @Get('matches')
@@ -200,6 +248,25 @@ export class FootballController {
     @Query() query: GetTeamMatchesQueryDto
   ): Promise<LiveMatchesResponseDto> {
     return this.footballService.getTeamMatches(teamId, query);
+  }
+
+  @Get('teams/resolve')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Resolve team name to warehouse ID',
+    description: 'Maps a team name (and optional league) to the stats warehouse team UUID for frontend linking',
+  })
+  @ApiQuery({ name: 'name', required: true, description: 'Team name e.g. Arsenal', example: 'Arsenal' })
+  @ApiQuery({ name: 'league', required: false, description: 'League key e.g. EPL', example: 'EPL' })
+  @ApiResponse({ status: 200, description: 'Team resolved successfully' })
+  @ApiResponse({ status: 404, description: 'Team not found' })
+  async resolveTeam(
+    @Query('name') name: string,
+    @Query('league') league?: string,
+  ) {
+    return {
+      data: await this.footballService.resolveTeam(name, league),
+    };
   }
 
   @Get('teams/:teamId')

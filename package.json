@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "start": "node scripts/start.js",
+    "dev:all": "node scripts/dev-all.js",
     "start:python": "yarn --cwd apps/ml-core start",
     "start:nestjs": "npm run start:dev --prefix apps/api-gateway/nestjs",
     "push": "npm run db:push --prefix apps/api-gateway/nestjs",

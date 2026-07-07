@@ -1,4 +1,5 @@
 import logging
+import json
 from fastapi import FastAPI, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -14,6 +15,7 @@ from backend.api.routers.dna import router as dna_router
 from backend.api.routers.simulator import router as simulator_router
 from backend.api.routers.archive import router as archive_router
 from backend.api.routers.export import router as export_router
+from backend.api.routers.predictions import router as predictions_router
 
 # Configure logging
 logging.basicConfig(
@@ -21,6 +23,14 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+
+def _read_service_version() -> str:
+    try:
+        package_json = Path(__file__).resolve().parents[2] / "package.json"
+        with package_json.open(encoding="utf-8") as handle:
+            return json.load(handle).get("version", "1.0.0")
+    except Exception:
+        return "1.0.0"
 
 app = FastAPI(
     title="Football Tactical Analysis API",
@@ -85,36 +95,42 @@ async def api_exception_handler(request, exc: BaseAPIException):
         }
     )
 
-# Events
-@app.on_event("startup")
-async def startup_event():
-    """Initialize database on startup"""
-    try:
-        from backend.database.database import init_database
-        init_database()
-        logger.info("Database initialized successfully")
-    except Exception as e:
-        logger.error(f"Failed to initialize database: {e}")
-        logger.warning("Continuing without database connection")
-
 # --- Endpoints ---
 
 @app.get("/health")
 async def health_check():
     """Health check endpoint with detailed status"""
-    from backend.database.database import db_manager
-    db_status = "connected"
-    try:
-        if db_manager.engine:
-            db_manager.engine.connect()
-    except Exception:
-        db_status = "disconnected"
-    
+    version = _read_service_version()
+    analysis_status = {
+        "available": analysis_service.modules_available,
+        "degraded": not analysis_service.modules_available,
+        "modules": {
+            "detector": getattr(analysis_service, "detector", None) is not None,
+            "tracker": getattr(analysis_service, "tracker", None) is not None,
+            "field_analyzer": getattr(analysis_service, "field_analyzer", None) is not None,
+            "formation_analyzer": getattr(analysis_service, "formation_analyzer", None) is not None,
+            "event_detector": getattr(analysis_service, "event_detector", None) is not None,
+            "tactical_analyzer": getattr(analysis_service, "tactical_analyzer", None) is not None,
+        },
+    }
+    modules_available = {
+        "analysis": analysis_service.modules_available,
+        "simulator": True,
+        "dna": True,
+        "archive": True,
+        "export": True,
+        "predictions": True,
+    }
+    degraded_mode = not analysis_service.modules_available
+    overall_status = "healthy" if analysis_service.modules_available else "degraded"
     return {
-        "status": "healthy",
+        "status": overall_status,
+        "version": version,
         "message": "Football Analysis API is running",
-        "database": db_status,
-        "analysis_modules_available": analysis_service.modules_available
+        "analysis": analysis_status,
+        "analysis_modules_available": analysis_service.modules_available,
+        "degraded_mode": degraded_mode,
+        "modules_available": modules_available,
     }
 
 # Register routers
@@ -123,6 +139,7 @@ app.include_router(dna_router)
 app.include_router(simulator_router)
 app.include_router(archive_router)
 app.include_router(export_router)
+app.include_router(predictions_router)
 
 if __name__ == "__main__":
     import uvicorn

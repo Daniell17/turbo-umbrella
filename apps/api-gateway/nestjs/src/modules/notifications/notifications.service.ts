@@ -3,14 +3,58 @@ import { PrismaService } from '../../common/prisma/prisma.service';
 import {
   CreateNotificationDto,
   NotificationQueryDto,
+  NotificationSettingsDto,
   NotificationType,
 } from './dto/notification.dto';
+
+const DEFAULT_NOTIFICATION_SETTINGS = {
+  email: true,
+  push: true,
+  analysisComplete: true,
+  collaborationInvite: true,
+  systemUpdates: false,
+  digestPeriod: 'off' as const,
+};
 
 @Injectable()
 export class NotificationsService {
   private readonly logger = new Logger(NotificationsService.name);
 
   constructor(private prisma: PrismaService) {}
+
+  async getSettings(userId: string) {
+    const preferences = await this.prisma.userPreferences.findUnique({
+      where: { userId },
+      select: { notifications: true },
+    });
+
+    const stored =
+      (preferences?.notifications as Record<string, boolean | string> | null) ?? {};
+    return {
+      settings: { ...DEFAULT_NOTIFICATION_SETTINGS, ...stored },
+    };
+  }
+
+  async updateSettings(userId: string, settings: NotificationSettingsDto) {
+    const current = await this.getSettings(userId);
+    const merged = { ...current.settings, ...settings };
+
+    await this.prisma.userPreferences.upsert({
+      where: { userId },
+      update: {
+        notifications: merged,
+        updatedAt: new Date(),
+      },
+      create: {
+        userId,
+        theme: 'dark',
+        language: 'en',
+        notifications: merged,
+      },
+    });
+
+    return { settings: merged };
+  }
 
   async create(createNotificationDto: CreateNotificationDto) {
     const notification = await this.prisma.notification.create({
@@ -179,6 +223,60 @@ export class NotificationsService {
     return {
       message: readOnly ? 'All read notifications deleted' : 'All notifications deleted',
       count: result.count,
+    };
+  }
+
+  async previewDigest(userId: string, period: 'daily' | 'weekly' = 'weekly') {
+    const days = period === 'daily' ? 1 : 7;
+    const since = new Date();
+    since.setDate(since.getDate() - days);
+
+    const [completedAnalyses, unreadCount, recentExports, user] = await Promise.all([
+      this.prisma.analysis.count({
+        where: {
+          userId,
+          status: 'completed',
+          completedAt: { gte: since },
+        },
+      }),
+      this.prisma.notification.count({
+        where: { userId, readAt: null },
+      }),
+      this.prisma.dataExport.count({
+        where: { userId, createdAt: { gte: since } },
+      }),
+      this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { firstName: true, username: true, email: true },
+      }),
+    ]);
+
+    const displayName = user?.firstName ?? user?.username ?? 'there';
+    const periodLabel = period === 'daily' ? 'daily' : 'weekly';
+
+    const subject = `Your ${periodLabel} football analysis digest`;
+    const htmlPreview = `
+      <h1>Hi ${displayName},</h1>
+      <p>Here is your ${periodLabel} summary:</p>
+      <ul>
+        <li><strong>${completedAnalyses}</strong> analyses completed</li>
+        <li><strong>${recentExports}</strong> exports created</li>
+        <li><strong>${unreadCount}</strong> unread notifications</li>
+      </ul>
+      <p><em>This is a preview stub — no email was sent.</em></p>
+    `.trim();
+
+    return {
+      period,
+      subject,
+      htmlPreview,
+      summary: {
+        analysesCompleted: completedAnalyses,
+        exportsCreated: recentExports,
+        unreadNotifications: unreadCount,
+      },
+      generatedAt: new Date().toISOString(),
+      emailSent: false,
     };
   }
 }

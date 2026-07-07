@@ -32,6 +32,8 @@ model User {
   dataExports    DataExport[]
   filterPresets  FilterPreset[]
   liveAnalyses   LiveAnalysis[]
+  activityLogs   ActivityLog[]
+  adviceSessions AdviceSession[]
 
   @@map("users")
 }
@@ -42,6 +44,7 @@ model UserPreferences {
   theme                String   @default("dark")
   language             String   @default("en")
   notifications        Json?
+  favorites            Json?
   accessibilitySettings Json?   @map("accessibility_settings")
   createdAt            DateTime @default(now()) @map("created_at")
   updatedAt            DateTime @updatedAt @map("updated_at")
@@ -110,10 +113,13 @@ model Analysis {
   title          String
   description    String?
   videoFilePath  String?   @map("video_file_path")
+  thumbnailPath  String?   @map("thumbnail_path")
   status         String    @default("pending") // pending, processing, completed, failed
   progress       Int       @default(0) // 0-100
   results        Json?
   analysisMetadata Json?   @map("analysis_metadata")
+  tags           Json      @default("[]")
+  template       String?
   isPublic       Boolean   @default(false) @map("is_public")
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @updatedAt @map("updated_at")
@@ -124,8 +130,23 @@ model Analysis {
   comments       AnalysisComment[]
   insights       TacticalInsight[]
   predictions    Prediction[]
+  shareLinks     AnalysisShareLink[]
 
   @@map("analyses")
+}
+
+model AnalysisShareLink {
+  id         String    @id @default(uuid()) @db.Uuid
+  analysisId String    @map("analysis_id") @db.Uuid
+  token      String    @unique
+  createdBy  String    @map("created_by") @db.Uuid
+  expiresAt  DateTime? @map("expires_at")
+  revokedAt  DateTime? @map("revoked_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  analysis   Analysis  @relation(fields: [analysisId], references: [id], onDelete: Cascade)
+
+  @@index([token])
+  @@map("analysis_share_links")
 }
 
 model AnalysisCollaborator {
@@ -213,6 +234,20 @@ model TacticalInsight {
   @@map("tactical_insights")
 }
 
+model ActivityLog {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  action       String
+  resourceType String?  @map("resource_type")
+  resourceId   String?  @map("resource_id")
+  metadata     Json?
+  createdAt    DateTime @default(now()) @map("created_at")
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("activity_logs")
+}
+
 model DataExport {
   id          String    @id @default(uuid()) @db.Uuid
   userId      String    @map("user_id") @db.Uuid
@@ -269,4 +304,164 @@ model LiveAnalysis {
   user           User      @relation(fields: [userId], references: [id])
 
   @@map("live_analyses")
+}
+
+model PlayerSeasonStats {
+  id              String   @id @default(uuid()) @db.Uuid
+  externalId      String   @map("external_id")
+  playerName      String   @map("player_name")
+  teamName        String?  @map("team_name")
+  league          String?
+  season          String?
+  position        String?
+  minutes         Int      @default(0)
+  metrics         Json
+  source          String   @default("understat")
+  scrapedAt       DateTime @default(now()) @map("scraped_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+  shortlistItems  RecruitmentShortlistItem[]
+
+  @@unique([externalId, season, source])
+  @@index([playerName])
+  @@index([position])
+  @@map("player_season_stats")
+}
+
+model TeamSeasonStats {
+  id          String   @id @default(uuid()) @db.Uuid
+  externalId  String   @map("external_id")
+  teamName    String   @map("team_name")
+  league      String?
+  season      String
+  metrics     Json
+  source      String   @default("understat")
+  scrapedAt   DateTime @default(now()) @map("scraped_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@unique([externalId, season, source])
+  @@index([teamName])
+  @@map("team_season_stats")
+}
+
+model MatchSeasonStats {
+  id          String    @id @default(uuid()) @db.Uuid
+  externalId  String    @map("external_id")
+  competition String
+  season      String
+  homeTeam    String    @map("home_team")
+  awayTeam    String    @map("away_team")
+  homeGoals   Int?      @map("home_goals")
+  awayGoals   Int?      @map("away_goals")
+  homeXg      Float?    @map("home_xg")
+  awayXg      Float?    @map("away_xg")
+  playedAt    DateTime? @map("played_at")
+  metrics     Json
+  source      String
+  scrapedAt   DateTime  @default(now()) @map("scraped_at")
+
+  @@unique([externalId, season, source])
+  @@index([competition, season])
+  @@map("match_season_stats")
+}
+
+model PlayerMarketValue {
+  id             String   @id @default(uuid()) @db.Uuid
+  externalId     String   @map("external_id")
+  playerName     String   @map("player_name")
+  teamName       String?  @map("team_name")
+  league         String?
+  marketValueEur Int?     @map("market_value_eur")
+  contractExpiry String?  @map("contract_expiry")
+  age            Int?
+  position       String?
+  source         String   @default("transfermarkt")
+  scrapedAt      DateTime @default(now()) @map("scraped_at")
+
+  @@unique([externalId, source])
+  @@index([playerName])
+  @@map("player_market_values")
+}
+
+model TrainingSession {
+  id              String   @id @default(uuid()) @db.Uuid
+  userId          String   @map("user_id") @db.Uuid
+  focus           String
+  durationMinutes Int      @map("duration_minutes")
+  intensity       String   @default("medium")
+  exercises       Json
+  coachingPoints  Json?    @map("coaching_points")
+  analysisId      String?  @map("analysis_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  @@map("training_sessions")
+}
+
+model RecruitmentShortlist {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  name      String
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  items     RecruitmentShortlistItem[]
+
+  @@map("recruitment_shortlists")
+}
+
+model RecruitmentShortlistItem {
+  id           String   @id @default(uuid()) @db.Uuid
+  shortlistId  String   @map("shortlist_id") @db.Uuid
+  playerStatsId String  @map("player_stats_id") @db.Uuid
+  status       String   @default("watchlist")
+  notes        String?
+  addedAt      DateTime @default(now()) @map("added_at")
+  shortlist    RecruitmentShortlist @relation(fields: [shortlistId], references: [id], onDelete: Cascade)
+  playerStats  PlayerSeasonStats @relation(fields: [playerStatsId], references: [id], onDelete: Cascade)
+
+  @@map("recruitment_shortlist_items")
+}
+
+model OppositionReport {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  teamName    String   @map("team_name")
+  teamId      String?  @map("team_id")
+  report      Json
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@map("opposition_reports")
+}
+
+model AdviceSession {
+  id             String   @id @default(uuid()) @db.Uuid
+  sessionId      String   @unique @map("session_id")
+  matchId        String   @unique @map("match_id")
+  userId         String?  @map("user_id") @db.Uuid
+  initialContext Json     @map("initial_context")
+  currentContext Json     @map("current_context")
+  activeAdvice   Json     @map("active_advice")
+  adviceHistory  Json     @default("[]") @map("advice_history")
+  sessionStart   DateTime @map("session_start")
+  lastUpdate     DateTime @map("last_update")
+  status         String   @default("active")
+  user           User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, lastUpdate])
+  @@map("advice_sessions")
+}
+
+model ScraperRun {
+  id            String    @id @default(uuid()) @db.Uuid
+  source        String
+  jobType       String    @map("job_type")
+  status        String    @default("running")
+  season        String?
+  league        String?
+  recordsRead   Int?      @map("records_read")
+  recordsSynced Int?      @map("records_synced")
+  errors        Json?
+  startedAt     DateTime  @default(now()) @map("started_at")
+  finishedAt    DateTime? @map("finished_at")
+
+  @@index([source, startedAt])
+  @@map("scraper_runs")
 }

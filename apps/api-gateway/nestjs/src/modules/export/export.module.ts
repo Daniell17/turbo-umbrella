@@ -2,9 +2,10 @@ import { Module } from '@nestjs/common';
 import { ExportController } from './export.controller';
 import { ExportService } from './export.service';
 import { PrismaModule } from '../../common/prisma/prisma.module';
+import { MlProxyModule } from '../ml-proxy/ml-proxy.module';
 
 @Module({
-  imports: [PrismaModule],
+  imports: [PrismaModule, MlProxyModule],
   controllers: [ExportController],
   providers: [ExportService],
   exports: [ExportService],

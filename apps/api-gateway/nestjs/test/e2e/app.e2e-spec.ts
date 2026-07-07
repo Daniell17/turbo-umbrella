@@ -1,25 +1,19 @@
-import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
-import { AppModule } from '../../src/app.module';
+import { createE2eApp } from '../utils/e2e-app';
 
-describe('AppController (e2e)', () => {
+describe('Gateway smoke (e2e)', () => {
   let app: INestApplication;
 
   beforeAll(async () => {
-    const moduleFixture: TestingModule = await Test.createTestingModule({
-      imports: [AppModule],
-    }).compile();
-
-    app = moduleFixture.createNestApplication();
-    await app.init();
+    app = await createE2eApp();
   });
 
   afterAll(async () => {
     await app.close();
   });
 
-  it('/health (GET) should return health status', () => {
+  it('GET /health should return health status', () => {
     return request(app.getHttpServer())
       .get('/health')
       .expect(200)
@@ -28,5 +22,14 @@ describe('AppController (e2e)', () => {
         expect(res.body).toHaveProperty('timestamp');
       });
   });
-});
 
+  it('GET /api/v1/search?q=test should return unified search payload', () => {
+    return request(app.getHttpServer())
+      .get('/api/v1/search')
+      .query({ q: 'test' })
+      .expect(200)
+      .expect((res) => {
+        expect(res.body).toBeDefined();
+      });
+  });
+});

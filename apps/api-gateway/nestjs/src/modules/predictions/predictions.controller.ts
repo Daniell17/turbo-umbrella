@@ -5,6 +5,7 @@ import {
   Put,
   Param,
   Body,
+  Query,
   UseGuards,
   Request,
   HttpCode,
@@ -15,6 +16,7 @@ import {
   ApiOperation,
   ApiResponse,
   ApiBearerAuth,
+  ApiQuery,
 } from '@nestjs/swagger';
 import { PredictionsService } from './predictions.service';
 import { JwtAuthGuard } from '../auth/guards/auth.guards';
@@ -25,6 +27,63 @@ import { JwtAuthGuard } from '../auth/guards/auth.guards';
 @ApiBearerAuth()
 export class PredictionsController {
   constructor(private readonly predictionsService: PredictionsService) {}
+
+  @Get('matches/predict')
+  @ApiOperation({ summary: 'Get xG-based match outcome prediction from warehouse data' })
+  @ApiQuery({ name: 'home_team', required: true, example: 'Arsenal' })
+  @ApiQuery({ name: 'away_team', required: true, example: 'Chelsea' })
+  @ApiQuery({ name: 'league', required: false, description: 'Legacy league ID', example: 39 })
+  @ApiQuery({ name: 'season', required: false, example: '2025' })
+  @ApiResponse({ status: 200, description: 'Match prediction retrieved' })
+  async getMatchPrediction(
+    @Query('home_team') homeTeam: string,
+    @Query('away_team') awayTeam: string,
+    @Query('league') leagueId?: string,
+    @Query('season') season?: string,
+  ) {
+    return {
+      data: await this.predictionsService.getMatchPrediction(
+        homeTeam,
+        awayTeam,
+        leagueId ? parseInt(leagueId, 10) : undefined,
+        season,
+      ),
+    };
+  }
+
+  @Get('teams/:teamKey/predict')
+  @ApiOperation({ summary: 'Get team scoring/xG prediction from warehouse data' })
+  @ApiQuery({ name: 'league', required: false, description: 'Legacy league ID', example: 39 })
+  @ApiQuery({ name: 'season', required: false, example: '2025' })
+  @ApiResponse({ status: 200, description: 'Team prediction retrieved' })
+  async getTeamPrediction(
+    @Param('teamKey') teamKey: string,
+    @Query('league') leagueId?: string,
+    @Query('season') season?: string,
+  ) {
+    return {
+      data: await this.predictionsService.getTeamPrediction(
+        decodeURIComponent(teamKey),
+        leagueId ? parseInt(leagueId, 10) : undefined,
+        season,
+      ),
+    };
+  }
+
+  @Get('analyses/:analysisId')
+  @ApiOperation({ summary: 'List predictions generated for an analysis' })
+  @ApiResponse({ status: 200, description: 'Predictions list retrieved' })
+  async listAnalysisPredictions(
+    @Param('analysisId') analysisId: string,
+    @Request() req,
+  ) {
+    return {
+      data: await this.predictionsService.listAnalysisPredictions(
+        analysisId,
+        req.user.id,
+      ),
+    };
+  }
 
   @Post('analyses/:analysisId/generate')
   @HttpCode(HttpStatus.CREATED)
@@ -72,4 +131,3 @@ export class PredictionsController {
     };
   }
 }
-

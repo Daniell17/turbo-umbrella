@@ -3,6 +3,7 @@ import { PrismaService } from '../../common/prisma/prisma.service';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Inject } from '@nestjs/common';
 import { Cache } from 'cache-manager';
+import { StatsQueryService } from '../../domains/stats-warehouse/stats-query.service';
 
 @Injectable()
 export class SearchService {
@@ -12,7 +13,100 @@ export class SearchService {
   constructor(
     private prisma: PrismaService,
     @Inject(CACHE_MANAGER) private cacheManager: Cache,
+    private readonly statsQuery: StatsQueryService,
   ) {}
+
+  private extractXg(metrics: Record<string, number>): number | null {
+    const raw = metrics.xg ?? metrics.xG ?? metrics.npxG ?? metrics.npxg;
+    return raw != null && Number.isFinite(raw) ? Number(raw) : null;
+  }
+
+  private mapWarehousePlayer(p: {
+    id: string;
+    playerName: string;
+    teamName: string | null;
+    league: string | null;
+    position: string | null;
+    metrics: Record<string, number>;
+    source: string;
+  }) {
+    const xg = this.extractXg(p.metrics);
+    return {
+      id: p.id,
+      type: 'player' as const,
+      name: p.playerName,
+      subtitle: [p.teamName, p.league, p.position].filter(Boolean).join(' · '),
+      league: p.league,
+      teamName: p.teamName,
+      position: p.position,
+      xg,
+      source: p.source,
+    };
+  }
+
+  async searchAll(
+    query: string,
+    limit: number = 5,
+    type?: 'players' | 'teams' | 'analyses',
+  ) {
+    const q = query?.trim();
+    if (!q || q.length < 2) {
+      return {
+        query: q ?? '',
+        type: type ?? 'all',
+        results: { players: [], teams: [], analyses: [] },
+        totals: { players: 0, teams: 0, analyses: 0 },
+      };
+    }
+
+    const perType = Math.min(Math.max(limit, 1), 20);
+    const includePlayers = !type || type === 'players';
+    const includeTeams = !type || type === 'teams';
+    const includeAnalyses = !type || type === 'analyses';
+
+    const [warehousePlayers, teamsResult, analysesResult] = await Promise.all([
+      includePlayers
+        ? this.statsQuery.searchPlayers({ q, limit: perType })
+        : Promise.resolve({ players: [], total: 0 }),
+      includeTeams
+        ? this.searchTeams(0, perType, q)
+        : Promise.resolve({ teams: [], total: 0 }),
+      includeAnalyses
+        ? this.searchAnalyses(0, perType, q)
+        : Promise.resolve({ analyses: [], total: 0 }),
+    ]);
+
+    const players = warehousePlayers.players.map((p) => this.mapWarehousePlayer(p));
+
+    const teams = teamsResult.teams.map((t) => ({
+      id: t.id,
+      type: 'team' as const,
+      name: t.name,
+      subtitle: [t.league, t.country].filter(Boolean).join(' · '),
+      league: t.league,
+      country: t.country,
+    }));
+
+    const analyses = analysesResult.analyses.map((a) => ({
+      id: a.id,
+      type: 'analysis' as const,
+      name: a.title,
+      subtitle: a.team?.name ?? a.status,
+      status: a.status,
+      teamName: a.team?.name,
+    }));
+
+    return {
+      query: q,
+      type: type ?? 'all',
+      results: { players, teams, analyses },
+      totals: {
+        players: warehousePlayers.total,
+        teams: teamsResult.total,
+        analyses: analysesResult.total,
+      },
+    };
+  }
 
   async searchTeams(
     skip: number = 0,

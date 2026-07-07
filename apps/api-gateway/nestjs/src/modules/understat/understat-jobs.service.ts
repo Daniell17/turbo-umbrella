@@ -1,23 +1,19 @@
 import {
   BadRequestException,
   Injectable,
-  Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { QStashService } from '../qstash/qstash.service';
 import { TOP_5_LEAGUES } from './top-leagues.config';
 import { UnderstatScraperService } from './understat-scraper.service';
-import { UnderstatService } from './understat.service';
-import type { UnderstatJobRunDto } from './dto/understat-job.dto';
+
+const STATS_JOBS_RUN_PATH = '/stats/jobs/run';
 
 @Injectable()
 export class UnderstatJobsService {
-  private readonly logger = new Logger(UnderstatJobsService.name);
-
   constructor(
     private readonly qstash: QStashService,
-    private readonly understat: UnderstatService,
     private readonly scraper: UnderstatScraperService,
     private readonly configService: ConfigService,
   ) {}
@@ -49,8 +45,8 @@ export class UnderstatJobsService {
     const seasonYear = this.scraper.getSeasonYear(season);
 
     const result = await this.qstash.publishJson(
-      '/understat/jobs/run',
-      { type: 'sync-league', slug, season: seasonYear },
+      STATS_JOBS_RUN_PATH,
+      { type: 'sync-source', source: 'understat', slug, season: seasonYear },
       { deduplicationId: `understat-sync-${slug}-${seasonYear}` },
     );
 
@@ -81,8 +77,13 @@ export class UnderstatJobsService {
       const league = TOP_5_LEAGUES[i];
       const delay = i * stagger;
       const result = await this.qstash.publishJson(
-        '/understat/jobs/run',
-        { type: 'sync-league', slug: league.understatSlug, season: seasonYear },
+        STATS_JOBS_RUN_PATH,
+        {
+          type: 'sync-source',
+          source: 'understat',
+          slug: league.understatSlug,
+          season: seasonYear,
+        },
         {
           delay,
           deduplicationId: `understat-sync-${league.understatSlug}-${seasonYear}`,
@@ -108,8 +109,8 @@ export class UnderstatJobsService {
     this.assertQStashReady();
     const seasonYear = this.scraper.getSeasonYear(season);
     const result = await this.qstash.publishJson(
-      '/understat/jobs/run',
-      { type: 'sync-all', season: seasonYear },
+      STATS_JOBS_RUN_PATH,
+      { type: 'sync-source', source: 'understat', season: seasonYear },
       { deduplicationId: `understat-sync-all-${seasonYear}` },
     );
 
@@ -121,24 +122,19 @@ export class UnderstatJobsService {
     };
   }
 
-  async runJob(payload: UnderstatJobRunDto) {
-    this.logger.log(`Running Understat job: ${payload.type} ${payload.slug ?? ''}`);
-
-    if (payload.type === 'sync-league') {
-      if (!payload.slug) {
-        throw new BadRequestException('sync-league jobs require slug');
-      }
-      return this.understat.syncLeague(payload.slug, payload.season);
-    }
-
-    return this.understat.syncAll(payload.season);
-  }
-
-  async upsertSchedule(cron: string, type: 'sync-all' | 'sync-league' = 'sync-all', slug?: string, season?: number) {
+  async upsertSchedule(
+    cron: string,
+    type: 'sync-all' | 'sync-league' = 'sync-all',
+    slug?: string,
+    season?: number,
+  ) {
     this.assertQStashReady();
     const seasonYear = season != null ? this.scraper.getSeasonYear(season) : undefined;
 
-    const body: Record<string, unknown> = { type };
+    const body: Record<string, unknown> = {
+      type: 'sync-source',
+      source: 'understat',
+    };
     if (type === 'sync-league') {
       if (!slug) {
         throw new BadRequestException('sync-league schedule requires slug');
@@ -149,7 +145,7 @@ export class UnderstatJobsService {
       body.season = seasonYear;
     }
 
-    const schedule = await this.qstash.upsertUnderstatSchedule(cron, body);
+    const schedule = await this.qstash.upsertSchedule(STATS_JOBS_RUN_PATH, cron, body);
     return {
       ok: true,
       scheduleId: schedule.scheduleId,

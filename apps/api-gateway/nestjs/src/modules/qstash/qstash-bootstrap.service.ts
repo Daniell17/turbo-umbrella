@@ -39,17 +39,20 @@ export class QStashBootstrapService implements OnModuleInit {
       return;
     }
 
-    const cron = this.configService.get<string>('qstash.defaultCron');
+    const cron =
+      this.configService.get<string>('ingestion.defaultCron') ??
+      this.configService.get<string>('qstash.defaultCron');
     if (!cron) {
       return;
     }
 
     try {
-      const schedule = await this.qstash.upsertUnderstatSchedule(cron, {
+      const schedule = await this.qstash.upsertSchedule('/stats/jobs/run', cron, {
         type: 'sync-all',
+        source: 'all',
       });
       this.logger.log(
-        `Understat QStash schedule active: ${schedule.scheduleId} (${cron}) → ${callbackBase}/understat/jobs/run`,
+        `Ingestion QStash schedule active: ${schedule.scheduleId} (${cron}) → ${callbackBase}/stats/jobs/run`,
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

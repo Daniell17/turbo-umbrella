@@ -1,5 +1,13 @@
 version: '3.8'
 
+# Turbo-Umbrella local stack: NestJS api-gateway + Python ml-core + Postgres + Redis.
+# Copy infrastructure/.env.example to infrastructure/.env and set secrets before `docker compose up`.
+#
+# Shared volumes (critical for video analysis):
+#   uploads  — analysis videos written by api-gateway; read/processed by ml-core
+#   results  — ML output artifacts accessible from both services
+# Both api-gateway and ml-core mount the same named volumes so paths under UPLOAD_DIR stay in sync.
+
 services:
   # PostgreSQL Database
   postgres:
@@ -38,7 +46,7 @@ services:
       retries: 5
     restart: unless-stopped
 
-  # ML Core (Python FastAPI)
+  # ML Core (Python FastAPI) — video analysis, tactical insights, archive fallbacks
   ml-core:
     build:
       context: ..
@@ -59,6 +67,7 @@ services:
     volumes:
       - ../apps/ml-core:/app
       - ../models:/app/models
+      # Shared with api-gateway — ML reads uploaded videos from this path
       - uploads:/app/uploads
       - results:/app/results
     depends_on:
@@ -72,8 +81,9 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
+      start_period: 40s
 
-  # API Gateway (NestJS)
+  # API Gateway (NestJS) — REST API, scrapers, Prisma warehouse, proxies to ml-core
   api-gateway:
     build:
       context: ../apps/api-gateway/nestjs
@@ -83,8 +93,12 @@ services:
       - "3000:3000"
     environment:
       - NODE_ENV=${NODE_ENV}
-      - PORT=${PORT}
+      - PORT=${PORT:-3000}
       - PYTHON_API_URL=http://ml-core:8000
+      - PYTHON_API_TIMEOUT=300000
+      - UPLOAD_DIR=/app/uploads
+      - PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
+      - PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
       - REDIS_HOST=redis
       - REDIS_PORT=${REDIS_PORT}
       - JWT_SECRET=${JWT_SECRET}
@@ -95,6 +109,9 @@ services:
       - DATABASE_USER=${DATABASE_USER}
       - DATABASE_PASSWORD=${DATABASE_PASSWORD}
       - DATABASE_URL=postgresql://${DATABASE_USER}:${DATABASE_PASSWORD}@postgres:${DATABASE_PORT}/${DATABASE_NAME}
+      # Optional: set in .env for /football/* live data
+      - FOOTBALL_DATA_API_KEY=${FOOTBALL_DATA_API_KEY:-}
+      - FOOTBALL_DATA_BASE_URL=${FOOTBALL_DATA_BASE_URL:-https://api.football-data.org/v4}
     depends_on:
       postgres:
         condition: service_healthy
@@ -103,14 +120,23 @@ services:
       ml-core:
         condition: service_healthy
     volumes:
+      # Shared with ml-core — gateway writes uploads here; ML processes same files
       - uploads:/app/uploads
+      - results:/app/results
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
 
 volumes:
   postgres_data:
     driver: local
   redis_data:
     driver: local
+  # Shared upload store — must be mounted on BOTH api-gateway and ml-core
   uploads:
     driver: local
   results:
