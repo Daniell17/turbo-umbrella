@@ -1,9 +1,10 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post, Query, Request, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Post, Query, Request, Res, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { Response } from 'express';
 import { JwtAuthGuard } from '../auth/guards/auth.guards';
 import { TrainingService } from './training.service';
 import { DRILL_LIBRARY } from './drills';
+import { parseOptionalInt } from '../../common/utils/parse-optional-int';
 
 @ApiTags('Training')
 @Controller('training')
@@ -43,15 +44,15 @@ export class TrainingController {
   @ApiQuery({ name: 'analysis_id', required: false, description: 'Filter sessions linked to an analysis' })
   async listSessions(
     @Request() req,
-    @Query('skip', new ParseIntPipe({ optional: true })) skip?: number,
-    @Query('limit', new ParseIntPipe({ optional: true })) limit?: number,
+    @Query('skip') skipRaw?: string,
+    @Query('limit') limitRaw?: string,
     @Query('focus') focus?: string,
     @Query('intensity') intensity?: string,
     @Query('analysis_id') analysis_id?: string,
   ) {
     const result = await this.trainingService.listSessions(req.user.id, {
-      skip,
-      limit,
+      skip: parseOptionalInt(skipRaw, 0, { min: 0 }),
+      limit: parseOptionalInt(limitRaw, 20, { min: 1, max: 100 }),
       focus,
       intensity,
       analysis_id,

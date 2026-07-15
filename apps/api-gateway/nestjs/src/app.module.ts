@@ -10,6 +10,8 @@ import { PythonClientModule } from './shared/integrations/python-client/python-c
 import { DomainsModule } from './domains/domains.module';
 import { configuration } from './config/configuration';
 import { resolve } from 'path';
+import { StorageModule } from './common/storage/storage.module';
+import { EmailModule } from './common/email/email.module';
 
 @Module({
   imports: [
@@ -20,6 +22,8 @@ import { resolve } from 'path';
     }),
     PrismaModule,
     PythonClientModule,
+    StorageModule,
+    EmailModule,
     ThrottlerModule.forRootAsync({
       imports: [ConfigModule],
       inject: [ConfigService],

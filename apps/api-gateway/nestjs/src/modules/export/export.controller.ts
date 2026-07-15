@@ -203,6 +203,18 @@ export class ExportController {
     };
   }
 
+  @Post('schedule')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Create export schedule (stub — pro tier)' })
+  @ApiResponse({ status: 200, description: 'Schedule acknowledged' })
+  async createSchedule(@Body() body: Record<string, unknown>) {
+    return {
+      message: 'Scheduled exports feature coming soon',
+      schedules: [],
+      requested: body ?? {},
+    };
+  }
+
   @Get('download/:fileName')
   @ApiOperation({ summary: 'Download export file' })
   @ApiResponse({ status: 200, description: 'File downloaded successfully' })

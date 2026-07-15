@@ -27,6 +27,7 @@ import {
   NotificationResponseDto,
   NotificationSettingsDto,
   DigestPreviewDto,
+  NotificationType,
 } from './dto/notification.dto';
 
 @ApiTags('Notifications')
@@ -47,11 +48,28 @@ export class NotificationsController {
     };
   }
 
+  @Post('me')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Create a notification for the authenticated user (match alerts, etc.)' })
+  async createForMe(
+    @Request() req,
+    @Body()
+    body: { type?: NotificationType; title?: string; message?: string; data?: Record<string, unknown> },
+  ) {
+    const type = body.type ?? NotificationType.MATCH_ALERT;
+    const data = await this.notificationsService.createForUser(req.user.id, type, {
+      title: body.title,
+      message: body.message,
+      data: body.data,
+    });
+    return { message: 'Notification created successfully', data };
+  }
+
   @Get()
   @ApiOperation({ summary: 'Get all notifications for the authenticated user' })
   @ApiQuery({ name: 'skip', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
-  @ApiQuery({ name: 'type', required: false, enum: ['analysis_complete', 'collaboration_invite', 'system_alert', 'comment_reply', 'analysis_shared'] })
+  @ApiQuery({ name: 'type', required: false, enum: ['analysis_complete', 'collaboration_invite', 'system_alert', 'comment_reply', 'analysis_shared', 'match_alert'] })
   @ApiQuery({ name: 'unreadOnly', required: false, type: Boolean })
   @ApiResponse({ status: 200, description: 'Notifications retrieved successfully' })
   async findAll(@Request() req, @Query() query: NotificationQueryDto) {
@@ -85,11 +103,25 @@ export class NotificationsController {
 
   @Post('digest/preview')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Preview weekly email digest (stub — no email sent)' })
+  @ApiOperation({ summary: 'Preview email digest (no email sent)' })
   @ApiResponse({ status: 200, description: 'Sample digest payload' })
   async previewDigest(@Request() req, @Body() body: DigestPreviewDto) {
     return {
       data: await this.notificationsService.previewDigest(req.user.id, body.period),
+    };
+  }
+
+  @Post('digest/send')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Send email digest now via Resend/SMTP',
+    description:
+      'Requires RESEND_API_KEY or SMTP_URL. Schedule via cron hitting this endpoint with a user JWT, or call from Settings.',
+  })
+  @ApiResponse({ status: 200, description: 'Digest send attempted' })
+  async sendDigest(@Request() req, @Body() body: DigestPreviewDto) {
+    return {
+      data: await this.notificationsService.sendDigest(req.user.id, body.period),
     };
   }
 

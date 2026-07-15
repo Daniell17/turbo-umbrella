@@ -7,6 +7,7 @@ export enum NotificationType {
   SYSTEM_ALERT = 'system_alert',
   COMMENT_REPLY = 'comment_reply',
   ANALYSIS_SHARED = 'analysis_shared',
+  MATCH_ALERT = 'match_alert',
 }
 
 export class CreateNotificationDto {
@@ -78,6 +79,11 @@ export class NotificationSettingsDto {
   @IsBoolean()
   @IsOptional()
   systemUpdates?: boolean;
+
+  @ApiPropertyOptional({ description: 'Notify on followed-club match alerts (scores / kickoffs)' })
+  @IsBoolean()
+  @IsOptional()
+  matchAlerts?: boolean;
 
   @ApiPropertyOptional({
     description: 'Email digest frequency',

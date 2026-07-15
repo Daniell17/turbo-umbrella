@@ -7,8 +7,8 @@ from fastapi.exceptions import RequestValidationError
 from pathlib import Path
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from backend.api.middleware import LoggingMiddleware, SecurityMiddleware, RateLimitMiddleware
-from backend.config.settings import CORS_ORIGINS
+from backend.api.middleware import LoggingMiddleware, SecurityMiddleware, RateLimitMiddleware, ServiceTokenMiddleware
+from backend.config.settings import CORS_ORIGINS, ML_SERVICE_TOKEN
 from backend.api.services.analysis import analysis_service
 from backend.api.routers.analysis import router as analysis_router
 from backend.api.routers.dna import router as dna_router
@@ -44,6 +44,7 @@ app = FastAPI(
 app.add_middleware(LoggingMiddleware)
 app.add_middleware(SecurityMiddleware)
 app.add_middleware(RateLimitMiddleware, max_requests=100, window_seconds=60)
+app.add_middleware(ServiceTokenMiddleware, service_token=ML_SERVICE_TOKEN)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,

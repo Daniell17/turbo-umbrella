@@ -89,10 +89,33 @@ export class FootballService {
     );
   }
 
-  private checkRateLimit(apiKey: string): void {
+  private async checkRateLimit(apiKey: string): Promise<void> {
     const now = Date.now();
-    const limit = this.rateLimitMap.get(apiKey);
+    const cacheKey = `rate:football-data:${apiKey || 'anonymous'}`;
 
+    try {
+      const cached = await this.cacheManager.get<{ count: number; resetAt: number }>(
+        cacheKey,
+      );
+      if (cached && now < cached.resetAt) {
+        if (cached.count >= 10) {
+          this.throwRateLimitExceeded(cached.resetAt);
+        }
+        cached.count += 1;
+        await this.cacheManager.set(cacheKey, cached, cached.resetAt - now);
+        this.rateLimitMap.set(apiKey, cached);
+        return;
+      }
+      const fresh = { count: 1, resetAt: now + 60000 };
+      await this.cacheManager.set(cacheKey, fresh, 60000);
+      this.rateLimitMap.set(apiKey, fresh);
+      return;
+    } catch (err) {
+      if (err instanceof HttpException) throw err;
+      // fall through to memory map
+    }
+
+    const limit = this.rateLimitMap.get(apiKey);
     if (limit) {
       if (now < limit.resetAt) {
         if (limit.count >= 10) {
@@ -149,16 +172,17 @@ export class FootballService {
     const cacheKey = `football_data_${path}`;
 
     try {
-      if (this.apiKey) {
-        this.checkRateLimit(this.apiKey);
-      }
-
+      // Serve cache first — never burn upstream quota on a hit
       if (useCache) {
         const cached = await this.cacheManager.get<T>(cacheKey);
         if (cached) {
           this.logger.debug(`Cache hit for ${path}`);
           return cached;
         }
+      }
+
+      if (this.apiKey) {
+        await this.checkRateLimit(this.apiKey);
       }
 
       const url = path.startsWith('http') ? path : `${this.baseUrl.replace(/\/$/, '')}${path.startsWith('/') ? '' : '/'}${path}`;
@@ -206,30 +230,234 @@ export class FootballService {
     }
   }
 
+  /** Map Football-Data.org statuses to API-Football-style shorts the FE already understands */
+  private mapStatus(raw?: string, minute?: number | null): { short: string; long: string; elapsed?: number } {
+    const status = String(raw ?? '').toUpperCase();
+    const elapsed = typeof minute === 'number' && Number.isFinite(minute) ? minute : undefined;
+    const map: Record<string, { short: string; long: string }> = {
+      SCHEDULED: { short: 'NS', long: 'Not Started' },
+      TIMED: { short: 'NS', long: 'Not Started' },
+      IN_PLAY: { short: elapsed != null && elapsed > 45 ? '2H' : '1H', long: 'In Play' },
+      PAUSED: { short: 'HT', long: 'Halftime' },
+      FINISHED: { short: 'FT', long: 'Match Finished' },
+      EXTRA_TIME: { short: 'ET', long: 'Extra Time' },
+      PENALTY_SHOOTOUT: { short: 'P', long: 'Penalty Shootout' },
+      SUSPENDED: { short: 'SUSP', long: 'Suspended' },
+      POSTPONED: { short: 'PST', long: 'Postponed' },
+      CANCELLED: { short: 'CANC', long: 'Cancelled' },
+      AWARDED: { short: 'AWD', long: 'Awarded' },
+    };
+    const mapped = map[status] ?? { short: status || 'NS', long: status || 'Unknown' };
+    return { ...mapped, ...(elapsed != null ? { elapsed } : {}) };
+  }
+
+  private teamLite(team: any) {
+    if (!team) return undefined;
+    return {
+      id: team.id,
+      name: team.name ?? team.shortName,
+      logo: team.crest,
+    };
+  }
+
+  private mapLineupPlayers(players: any[] | undefined, withGrid = false) {
+    if (!Array.isArray(players)) return [];
+    return players.map((p: any, idx: number) => {
+      const id = p?.id ?? p?.player?.id;
+      const name = p?.name ?? p?.player?.name;
+      const number = p?.shirtNumber ?? p?.number ?? p?.player?.number;
+      const pos = p?.position ?? p?.pos ?? p?.player?.pos;
+      const grid =
+        withGrid && p?.grid
+          ? String(p.grid)
+          : withGrid
+            ? `${Math.floor(idx / 4) + 1}:${(idx % 4) + 1}`
+            : null;
+      return {
+        player: {
+          id,
+          name,
+          number,
+          pos,
+          grid,
+        },
+      };
+    });
+  }
+
+  private buildLineups(m: any) {
+    const sides = [
+      { team: m?.homeTeam, side: 'home' },
+      { team: m?.awayTeam, side: 'away' },
+    ];
+    const lineups = sides
+      .filter((s) => s.team && (Array.isArray(s.team.lineup) || Array.isArray(s.team.bench) || s.team.formation))
+      .map((s) => ({
+        team: this.teamLite(s.team),
+        formation: s.team.formation ?? undefined,
+        startXI: this.mapLineupPlayers(s.team.lineup, true),
+        substitutes: this.mapLineupPlayers(s.team.bench, false),
+        coach: s.team.coach
+          ? { id: s.team.coach.id, name: s.team.coach.name }
+          : undefined,
+      }));
+    return lineups;
+  }
+
+  private buildEvents(m: any) {
+    const events: any[] = [];
+    const goals = Array.isArray(m?.goals) ? m.goals : [];
+    for (const g of goals) {
+      events.push({
+        time: { elapsed: g?.minute ?? 0, extra: g?.injuryTime ?? undefined },
+        team: this.teamLite(g?.team) ?? { id: 0, name: 'Unknown' },
+        player: {
+          id: g?.scorer?.id ?? 0,
+          name: g?.scorer?.name ?? 'Unknown',
+        },
+        assist: g?.assist
+          ? { id: g.assist.id ?? 0, name: g.assist.name ?? '' }
+          : undefined,
+        type: 'Goal',
+        detail: g?.type ?? 'Normal Goal',
+      });
+    }
+    const bookings = Array.isArray(m?.bookings) ? m.bookings : [];
+    for (const b of bookings) {
+      events.push({
+        time: { elapsed: b?.minute ?? 0 },
+        team: this.teamLite(b?.team) ?? { id: 0, name: 'Unknown' },
+        player: {
+          id: b?.player?.id ?? 0,
+          name: b?.player?.name ?? 'Unknown',
+        },
+        type: 'Card',
+        detail: b?.card === 'YELLOW_CARD' || b?.card === 'YELLOW' ? 'Yellow Card' : 'Red Card',
+      });
+    }
+    const subs = Array.isArray(m?.substitutions) ? m.substitutions : [];
+    for (const s of subs) {
+      events.push({
+        time: { elapsed: s?.minute ?? 0 },
+        team: this.teamLite(s?.team) ?? { id: 0, name: 'Unknown' },
+        player: {
+          id: s?.playerIn?.id ?? 0,
+          name: s?.playerIn?.name ?? 'Unknown',
+        },
+        assist: s?.playerOut
+          ? { id: s.playerOut.id ?? 0, name: s.playerOut.name ?? '' }
+          : undefined,
+        type: 'subst',
+        detail: 'Substitution',
+      });
+    }
+    events.sort((a, b) => (a.time?.elapsed ?? 0) - (b.time?.elapsed ?? 0));
+    return events;
+  }
+
+  /** Derive simple team stats from goals/events when FD doesn't expose a stats block */
+  private buildStatistics(m: any, home: any, away: any) {
+    const goals = Array.isArray(m?.goals) ? m.goals : [];
+    const bookings = Array.isArray(m?.bookings) ? m.bookings : [];
+    const homeId = home?.id;
+    const awayId = away?.id;
+    const countGoals = (teamId: number) =>
+      goals.filter((g: any) => g?.team?.id === teamId).length;
+    const countCards = (teamId: number, yellow: boolean) =>
+      bookings.filter((b: any) => {
+        if (b?.team?.id !== teamId) return false;
+        const card = String(b?.card ?? '').toUpperCase();
+        const isYellow = card.includes('YELLOW');
+        return yellow ? isYellow : !isYellow;
+      }).length;
+
+    if (!homeId || !awayId) return [];
+
+    const score = m?.score ?? {};
+    const homeGoals = score?.fullTime?.home ?? countGoals(homeId);
+    const awayGoals = score?.fullTime?.away ?? countGoals(awayId);
+
+    const mk = (team: any, goalsFor: number, yellow: number, red: number) => ({
+      team: this.teamLite(team),
+      statistics: [
+        { type: 'Goals', value: goalsFor ?? 0 },
+        { type: 'Yellow Cards', value: yellow },
+        { type: 'Red Cards', value: red },
+        { type: 'Goal Attempts', value: goalsFor ?? 0 },
+      ],
+    });
+
+    return [
+      mk(home, homeGoals, countCards(homeId, true), countCards(homeId, false)),
+      mk(away, awayGoals, countCards(awayId, true), countCards(awayId, false)),
+    ];
+  }
+
   /** Normalize football-data.org match to a shape compatible with existing DTOs */
-  private normalizeMatch(m: any): any {
+  private normalizeMatch(m: any, detailed = false): any {
     const utcDate = m?.utcDate ?? m?.lastUpdated ?? m?.date;
     const home = m?.homeTeam ?? m?.home;
     const away = m?.awayTeam ?? m?.away;
     const score = m?.score ?? {};
-    return {
+    const status = this.mapStatus(m?.status, m?.minute ?? m?.injuryTime);
+    const referees = Array.isArray(m?.referees) ? m.referees : [];
+    const mainRef =
+      referees.find((r: any) => String(r?.type ?? '').toUpperCase().includes('REFEREE')) ??
+      referees[0];
+
+    const base: any = {
       fixture: {
         id: m?.id,
         date: utcDate,
         timestamp: utcDate ? new Date(utcDate).getTime() / 1000 : undefined,
-        status: m?.status ? { short: m.status, long: m.status } : undefined,
+        status,
+        venue: m?.venue
+          ? typeof m.venue === 'string'
+            ? { name: m.venue }
+            : { name: m.venue.name ?? m.venue, city: m.venue.city }
+          : undefined,
+        referee: mainRef?.name ?? undefined,
       },
-      league: m?.competition ? { id: m.competition.id, name: m.competition.name } : undefined,
+      league: m?.competition
+        ? {
+            id: m.competition.id,
+            name: m.competition.name,
+            round: m?.matchday != null ? `Matchday ${m.matchday}` : m?.stage,
+          }
+        : undefined,
       teams: {
-        home: home ? { id: home.id, name: home.name ?? home.shortName, logo: home.crest } : undefined,
-        away: away ? { id: away.id, name: away.name ?? away.shortName, logo: away.crest } : undefined,
+        home: this.teamLite(home),
+        away: this.teamLite(away),
       },
-      goals: score?.fullTime ? { home: score.fullTime.home ?? 0, away: score.fullTime.away ?? 0 } : undefined,
-      score: score?.fullTime ? {
-        fulltime: { home: score.fullTime.home ?? 0, away: score.fullTime.away ?? 0 },
-        halftime: score.halfTime ? { home: score.halfTime.home ?? 0, away: score.halfTime.away ?? 0 } : undefined,
-      } : undefined,
+      goals:
+        score?.fullTime && (score.fullTime.home != null || score.fullTime.away != null)
+          ? { home: score.fullTime.home ?? 0, away: score.fullTime.away ?? 0 }
+          : status.short === 'NS'
+            ? { home: null, away: null }
+            : undefined,
+      score: score?.fullTime
+        ? {
+            fulltime: {
+              home: score.fullTime.home ?? 0,
+              away: score.fullTime.away ?? 0,
+            },
+            halftime: score.halfTime
+              ? { home: score.halfTime.home ?? 0, away: score.halfTime.away ?? 0 }
+              : undefined,
+          }
+        : undefined,
     };
+
+    if (detailed) {
+      const events = this.buildEvents(m);
+      const lineups = this.buildLineups(m);
+      const statistics = this.buildStatistics(m, home, away);
+      if (events.length) base.events = events;
+      if (lineups.length) base.lineups = lineups;
+      if (statistics.length) base.statistics = statistics;
+    }
+
+    return base;
   }
 
   async getLiveMatches(_query: GetLiveMatchesQueryDto): Promise<LiveMatchesResponseDto> {
@@ -247,9 +475,11 @@ export class FootballService {
     const season = query?.season ?? this.getCurrentSeasonYear();
 
     if (code) {
-      const data = await this.makeApiRequest<{ matches?: any[] }>(
-        `/competitions/${code}/matches?season=${season}&dateFrom=${date}&dateTo=${date}`,
-      );
+    const data = await this.makeApiRequest<{ matches?: any[] }>(
+      `/competitions/${code}/matches?season=${season}&dateFrom=${date}&dateTo=${date}`,
+      true,
+      120,
+    );
       const list = (data?.matches ?? []) as any[];
       const normalized = list.map((m) => this.normalizeMatch(m));
       return this.toLiveResponse(normalized, { date, league: query.league, season });
@@ -264,8 +494,48 @@ export class FootballService {
   async getMatchById(matchId: number): Promise<LiveMatchesResponseDto> {
     this.logger.log(`Fetching match by ID: ${matchId} (Football-Data.org)`);
     const data = await this.makeApiRequest<unknown>(`/matches/${matchId}`);
-    const normalized = data ? [this.normalizeMatch(data)] : [];
+    const normalized = data ? [this.normalizeMatch(data, true)] : [];
     return this.toLiveResponse(normalized, { id: matchId });
+  }
+
+  /**
+   * Head-to-head: finished matches involving both teams from each side's recent history.
+   */
+  async getMatchH2h(matchId: number, limit = 10): Promise<LiveMatchesResponseDto> {
+    this.logger.log(`Fetching H2H for match ${matchId}`);
+    const raw = await this.makeApiRequest<any>(`/matches/${matchId}`);
+    const homeId = raw?.homeTeam?.id;
+    const awayId = raw?.awayTeam?.id;
+    if (!homeId || !awayId) {
+      return this.toLiveResponse([], { id: matchId, h2h: true });
+    }
+
+    const season = this.getCurrentSeasonYear();
+    const [homeRes, awayRes] = await Promise.all([
+      this.makeApiRequest<{ matches?: any[] }>(
+        `/teams/${homeId}/matches?status=FINISHED&limit=50&season=${season}`,
+      ).catch(() => ({ matches: [] })),
+      this.makeApiRequest<{ matches?: any[] }>(
+        `/teams/${awayId}/matches?status=FINISHED&limit=50&season=${season}`,
+      ).catch(() => ({ matches: [] })),
+    ]);
+
+    const awayIds = new Set(
+      (awayRes?.matches ?? [])
+        .map((m: any) => m?.id)
+        .filter((id: unknown): id is number => typeof id === 'number'),
+    );
+
+    const h2h = (homeRes?.matches ?? [])
+      .filter((m: any) => {
+        if (!awayIds.has(m?.id)) return false;
+        const teams = [m?.homeTeam?.id, m?.awayTeam?.id];
+        return teams.includes(homeId) && teams.includes(awayId);
+      })
+      .slice(0, limit)
+      .map((m: any) => this.normalizeMatch(m, false));
+
+    return this.toLiveResponse(h2h, { id: matchId, homeId, awayId, h2h: true });
   }
 
   /** Single team with squad (Football-Data.org GET /v4/teams/:id) */
@@ -279,9 +549,33 @@ export class FootballService {
     this.logger.log(`Fetching team matches for team ID: ${teamId} (Football-Data.org)`);
     const params = new URLSearchParams();
     if (query?.season) params.set('season', String(query.season));
-    const path = `/teams/${teamId}/matches?${params.toString()}`;
-    const data = await this.makeApiRequest<{ matches?: any[] }>(path).catch(() => ({ matches: [] }));
-    const list = (data?.matches ?? []) as any[];
+
+    const nextN = query?.next != null ? parseInt(String(query.next), 10) : NaN;
+    const lastN = query?.last != null ? parseInt(String(query.last), 10) : NaN;
+
+    // Prefer narrow upstream queries — full-season pulls are slow and burn quota
+    if (Number.isFinite(nextN) && nextN > 0) {
+      params.set('status', 'SCHEDULED,TIMED');
+      params.set('limit', String(Math.min(nextN, 20)));
+    } else if (Number.isFinite(lastN) && lastN > 0) {
+      params.set('status', 'FINISHED');
+      params.set('limit', String(Math.min(lastN, 20)));
+    }
+
+    const qs = params.toString();
+    const path = qs ? `/teams/${teamId}/matches?${qs}` : `/teams/${teamId}/matches`;
+    // Team fixture lists change slowly; cache longer than live scores
+    const data = await this.makeApiRequest<{ matches?: any[] }>(path, true, 600).catch(() => ({
+      matches: [],
+    }));
+    let list = (data?.matches ?? []) as any[];
+
+    if (Number.isFinite(lastN) && lastN > 0) {
+      list = [...list].reverse().slice(0, lastN);
+    } else if (Number.isFinite(nextN) && nextN > 0) {
+      list = list.slice(0, nextN);
+    }
+
     const normalized = list.map((m) => this.normalizeMatch(m));
     return this.toLiveResponse(normalized, { teamId });
   }
@@ -448,7 +742,11 @@ export class FootballService {
         HttpStatus.BAD_REQUEST,
       );
     }
-    const data = await this.makeApiRequest<unknown>(`/competitions/${code}/standings?season=${season}`);
+    const data = await this.makeApiRequest<unknown>(
+      `/competitions/${code}/standings?season=${season}`,
+      true,
+      900,
+    );
     const standings = (data as any)?.standings ?? (data as any)?.response ?? data;
     return this.toLiveResponse(Array.isArray(standings) ? standings : [standings], { leagueId, season });
   }
@@ -569,15 +867,29 @@ export class FootballService {
     const standings_summary = {
       league_id: leagueId,
       season,
-      ...this.summarizeStandings(table),
+      ...this.summarizeStandings(table, 10),
     };
+
+    // Filter live board to the selected competition when possible (upstream live feed is global)
+    const liveList = (live?.response ?? []) as any[];
+    const liveFiltered = liveList.filter((m) => {
+      const id = m?.league?.id;
+      return id == null || Number(id) === leagueId;
+    });
 
     return {
       date,
       league_id: leagueId,
       season,
-      live,
+      live: this.toLiveResponse(liveFiltered.length ? liveFiltered : liveList, {
+        live: 'all',
+        league: leagueId,
+      }),
       today,
+      standings: this.toLiveResponse([{ table, league: { id: leagueId } }], {
+        leagueId,
+        season,
+      }),
       standings_summary,
     };
   }

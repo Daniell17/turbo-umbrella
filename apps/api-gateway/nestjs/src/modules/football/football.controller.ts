@@ -201,6 +201,22 @@ export class FootballController {
     return this.footballService.getMatchById(id);
   }
 
+  @Get('matches/:id/h2h')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Head-to-head for a match',
+    description: 'Finished meetings between the two clubs in a fixture',
+  })
+  @ApiParam({ name: 'id', description: 'Match ID', example: 1035120 })
+  @ApiQuery({ name: 'limit', required: false, description: 'Max H2H results', example: '10' })
+  async getMatchH2h(
+    @Param('id', ParseIntPipe) id: number,
+    @Query('limit') limit?: string,
+  ): Promise<LiveMatchesResponseDto> {
+    const n = limit ? parseInt(limit, 10) : 10;
+    return this.footballService.getMatchH2h(id, Number.isFinite(n) ? n : 10);
+  }
+
   @Get('teams/:teamId/matches')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ 

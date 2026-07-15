@@ -1,10 +1,17 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiPropertyOptional } from '@nestjs/swagger';
 import { IsInt, IsOptional, IsUUID, Max, Min, IsUrl } from 'class-validator';
 
 export class FavoritePlayerDto {
-  @ApiProperty({ description: 'PlayerSeasonStats warehouse UUID' })
+  @ApiPropertyOptional({ description: 'PlayerSeasonStats warehouse UUID' })
+  @IsOptional()
   @IsUUID()
-  player_stats_id: string;
+  player_stats_id?: string;
+
+  /** CamelCase alias used by some clients */
+  @ApiPropertyOptional({ description: 'Alias for player_stats_id' })
+  @IsOptional()
+  @IsUUID()
+  playerId?: string;
 }
 
 export class ActivityQueryDto {

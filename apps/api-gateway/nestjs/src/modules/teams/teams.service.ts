@@ -168,6 +168,11 @@ export class TeamsService {
     limit: number = 100,
     position?: string,
   ) {
+    const skipN = Number.isFinite(Number(skip)) ? Math.max(0, Number(skip)) : 0;
+    const limitN = Number.isFinite(Number(limit)) && Number(limit) > 0
+      ? Math.min(Number(limit), 500)
+      : 100;
+
     const where: any = {
       teamId,
       isActive: true,
@@ -187,8 +192,8 @@ export class TeamsService {
           team: true,
         },
         orderBy: { jerseyNumber: 'asc' },
-        skip,
-        take: limit,
+        skip: skipN,
+        take: limitN,
       }),
       this.prisma.player.count({ where }),
     ]);
@@ -196,8 +201,8 @@ export class TeamsService {
     return {
       players,
       total,
-      skip,
-      limit,
+      skip: skipN,
+      limit: limitN,
     };
   }
 

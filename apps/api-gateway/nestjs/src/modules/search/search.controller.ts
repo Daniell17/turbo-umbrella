@@ -3,7 +3,6 @@ import {
   Get, 
   Query, 
   UseGuards,
-  ParseIntPipe
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/auth.guards';
@@ -27,10 +26,14 @@ export class SearchController {
   @ApiResponse({ status: 200, description: 'Unified search results' })
   async searchAll(
     @Query('q') q: string,
-    @Query('limit', new ParseIntPipe({ optional: true })) limit?: number,
+    @Query('limit') limitRaw?: string,
     @Query('type') type?: 'players' | 'teams' | 'analyses',
   ) {
-    return await this.searchService.searchAll(q, limit ?? 5, type);
+    const parsed = limitRaw != null && String(limitRaw).trim() !== ''
+      ? parseInt(String(limitRaw), 10)
+      : NaN;
+    const limit = Number.isFinite(parsed) && parsed > 0 ? parsed : 5;
+    return await this.searchService.searchAll(q, limit, type);
   }
 
   @Get('teams')

@@ -25,7 +25,8 @@ export class ScoutingController {
   @Get('teams/search')
   @ApiOperation({ summary: 'Search teams for opposition scouting' })
   async searchTeams(@Query('q') q: string) {
-    return this.scoutingService.searchTeams(q || '');
+    const result = await this.scoutingService.searchTeams(q || '');
+    return result.teams;
   }
 
   @Post('opposition-report')

@@ -5,9 +5,13 @@ on:
     branches: [main, master, develop]
     paths:
       - '.github/workflows/frontend-ci.yml'
+      - 'apps/api-gateway/**'
+      - 'apps/ml-core/**'
   pull_request:
     paths:
       - '.github/workflows/frontend-ci.yml'
+      - 'apps/api-gateway/**'
+      - 'apps/ml-core/**'
   workflow_dispatch:
 
 env:
@@ -42,7 +46,27 @@ jobs:
         working-directory: football-analysis-frontend
         run: npx tsc --noEmit
 
-      - name: Playwright smoke
+      - name: Build
         working-directory: football-analysis-frontend
-        continue-on-error: true
-        run: npx playwright install chromium --with-deps && npm run test:e2e
+        run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+
+      - name: Install Playwright Chromium
+        working-directory: football-analysis-frontend
+        run: npx playwright install chromium --with-deps
+
+      - name: Playwright e2e (smoke + match-flow)
+        working-directory: football-analysis-frontend
+        env:
+          CI: 'true'
+          PLAYWRIGHT_BASE_URL: http://127.0.0.1:3000
+        run: |
+          npm run start -- --hostname 127.0.0.1 --port 3000 &
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:3000 >/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          npx playwright test e2e/smoke.spec.ts e2e/match-flow.spec.ts

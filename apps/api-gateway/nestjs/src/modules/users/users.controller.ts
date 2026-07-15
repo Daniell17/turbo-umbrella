@@ -8,9 +8,11 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   Request,
   UseGuards,
+  BadRequestException,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -67,7 +69,11 @@ export class UsersController {
   @ApiOperation({ summary: 'Add warehouse player to favorites' })
   @ApiResponse({ status: 201, description: 'Player added to favorites' })
   async addFavoritePlayer(@Request() req, @Body() body: FavoritePlayerDto) {
-    return await this.usersService.addFavoritePlayer(req.user.id, body.player_stats_id);
+    const id = body.player_stats_id || body.playerId;
+    if (!id) {
+      throw new BadRequestException('player_stats_id (or playerId) is required');
+    }
+    return await this.usersService.addFavoritePlayer(req.user.id, id);
   }
 
   @Delete('favorites/players/:playerId')
@@ -76,6 +82,58 @@ export class UsersController {
   @ApiResponse({ status: 200, description: 'Player removed from favorites' })
   async removeFavoritePlayer(@Param('playerId') playerId: string, @Request() req) {
     return await this.usersService.removeFavoritePlayer(req.user.id, playerId);
+  }
+
+  @Get('favorites/teams')
+  @ApiOperation({ summary: 'List favorite teams (synced fan follows)' })
+  async getFavoriteTeams(@Request() req) {
+    return { data: await this.usersService.getFavoriteTeams(req.user.id) };
+  }
+
+  @Put('favorites/teams')
+  @ApiOperation({ summary: 'Replace favorite teams list (full sync)' })
+  async putFavoriteTeams(
+    @Request() req,
+    @Body()
+    body: {
+      teams?: Array<{
+        id: string;
+        name: string;
+        crest?: string;
+        logoUrl?: string;
+        league?: string;
+        country?: string;
+        addedAt: number;
+      }>;
+      alert_team_ids?: string[];
+    },
+  ) {
+    return { data: await this.usersService.putFavoriteTeams(req.user.id, body) };
+  }
+
+  @Post('favorites/teams')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Add a team to favorites' })
+  async addFavoriteTeam(
+    @Request() req,
+    @Body()
+    body: {
+      id: string;
+      name: string;
+      crest?: string;
+      logoUrl?: string;
+      league?: string;
+      country?: string;
+    },
+  ) {
+    return { data: await this.usersService.addFavoriteTeam(req.user.id, body) };
+  }
+
+  @Delete('favorites/teams/:teamId')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Remove a team from favorites' })
+  async removeFavoriteTeam(@Param('teamId') teamId: string, @Request() req) {
+    return { data: await this.usersService.removeFavoriteTeam(req.user.id, teamId) };
   }
 
   @Get('activity')

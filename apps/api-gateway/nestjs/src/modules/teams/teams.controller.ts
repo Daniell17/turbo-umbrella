@@ -53,6 +53,18 @@ export class TeamsController {
     return await this.teamsService.create(createTeamDto, req.user.id);
   }
 
+  @Post('compare')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Compare multiple teams (Auth Required)' })
+  @ApiResponse({ status: 200, description: 'Teams compared successfully' })
+  @ApiResponse({ status: 400, description: 'At least 2 teams required' })
+  async compareTeams(@Body() body: { teamIds: string[] }) {
+    return {
+      data: await this.teamsService.compareTeams(body.teamIds),
+    };
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'Get team details (Public)' })
   @ApiResponse({ status: 200, description: 'Team retrieved successfully' })
@@ -99,11 +111,18 @@ export class TeamsController {
   @ApiResponse({ status: 404, description: 'Team not found' })
   async getTeamPlayers(
     @Param('id', ParseUUIDPipe) id: string,
-    @Query('skip') skip: number = 0,
-    @Query('limit') limit: number = 100,
+    @Query('skip') skip?: string,
+    @Query('limit') limit?: string,
     @Query('position') position?: string,
   ) {
-    return await this.teamsService.getTeamPlayers(id, skip, limit, position);
+    const skipN = skip != null && String(skip).trim() !== '' ? parseInt(String(skip), 10) : 0;
+    const limitN = limit != null && String(limit).trim() !== '' ? parseInt(String(limit), 10) : 100;
+    return await this.teamsService.getTeamPlayers(
+      id,
+      Number.isFinite(skipN) ? skipN : 0,
+      Number.isFinite(limitN) ? limitN : 100,
+      position,
+    );
   }
 
   @Get(':id/statistics')
@@ -152,15 +171,4 @@ export class TeamsController {
     };
   }
 
-  @Post('compare')
-  @UseGuards(JwtAuthGuard)
-  @ApiBearerAuth()
-  @ApiOperation({ summary: 'Compare multiple teams (Auth Required)' })
-  @ApiResponse({ status: 200, description: 'Teams compared successfully' })
-  @ApiResponse({ status: 400, description: 'At least 2 teams required' })
-  async compareTeams(@Body() body: { teamIds: string[] }) {
-    return {
-      data: await this.teamsService.compareTeams(body.teamIds),
-    };
-  }
 }

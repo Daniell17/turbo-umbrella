@@ -121,7 +121,8 @@ class YOLODetector:
             processed_frame, scale = self._preprocess_frame(frame)
             
             if self.model is None:
-                # Mock detection for testing
+                from backend.api.provenance import require_mock_allowed
+                require_mock_allowed("Mock YOLO detector")
                 return self._mock_detect(frame)
             
             # Run detection

@@ -1,3 +1,4 @@
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Test, TestingModule } from '@nestjs/testing';
 import { PrismaService } from '../../src/common/prisma/prisma.service';
 import { ConfigService } from '@nestjs/config';
@@ -65,6 +66,14 @@ export class TestUtils {
               };
               return config[key] || defaultValue;
             }),
+          },
+        },
+        {
+          provide: CACHE_MANAGER,
+          useValue: {
+            get: jest.fn().mockResolvedValue(undefined),
+            set: jest.fn().mockResolvedValue(undefined),
+            del: jest.fn().mockResolvedValue(undefined),
           },
         },
       ],

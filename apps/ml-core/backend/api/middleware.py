@@ -84,3 +84,35 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         request_times.append(current_time)
         return await call_next(request)
 
+
+class ServiceTokenMiddleware(BaseHTTPMiddleware):
+    """Require X-ML-Service-Token / Bearer when ML_SERVICE_TOKEN is configured."""
+
+    OPEN_PATHS = {"/health", "/docs", "/redoc", "/openapi.json"}
+
+    def __init__(self, app, service_token: str = ""):
+        super().__init__(app)
+        self.service_token = (service_token or "").strip()
+
+    async def dispatch(self, request: Request, call_next: Callable) -> Response:
+        if not self.service_token:
+            return await call_next(request)
+
+        path = request.url.path
+        if path in self.OPEN_PATHS or path.startswith("/docs") or path.startswith("/redoc"):
+            return await call_next(request)
+
+        header_token = request.headers.get("x-ml-service-token", "")
+        auth = request.headers.get("authorization", "")
+        bearer = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        provided = header_token or bearer
+
+        if provided != self.service_token:
+            logger.warning("Rejected ML request without valid service token: %s", path)
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "Invalid or missing ML service token"},
+            )
+
+        return await call_next(request)
+

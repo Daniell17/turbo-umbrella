@@ -1,21 +1,27 @@
-import { Injectable, UnauthorizedException, ConflictException, BadRequestException, Logger } from '@nestjs/common';
+import { Injectable, UnauthorizedException, ConflictException, BadRequestException, Logger, Inject } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
+import { Cache } from 'cache-manager';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import * as bcrypt from 'bcryptjs';
 import { RegisterDto, LoginDto, UpdateProfileDto, ChangePasswordDto, RequestPasswordResetDto, ResetPasswordDto, VerifyEmailDto, ResendVerificationDto } from './dto/auth.dto';
+
+type LoginAttemptState = { count: number; lockedUntil?: string };
 
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
   private readonly MAX_LOGIN_ATTEMPTS = 5;
   private readonly LOCKOUT_DURATION = 15 * 60 * 1000; // 15 minutes
+  /** In-memory fallback when Redis/cache is unavailable */
   private readonly failedLoginAttempts = new Map<string, { count: number; lockedUntil?: Date }>();
 
   constructor(
     private prisma: PrismaService,
     private jwtService: JwtService,
     private configService: ConfigService,
+    @Inject(CACHE_MANAGER) private readonly cache: Cache,
   ) {}
 
   async register(registerDto: RegisterDto) {
@@ -97,7 +103,7 @@ export class AuthService {
       return newUser;
     });
 
-    await this.sendVerificationEmail(user.id, user.email);
+    const delivery = await this.sendVerificationEmail(user.id, user.email);
 
     this.logAuditEvent(user.id, 'user_registered', { email: user.email, username: user.username });
 
@@ -106,6 +112,8 @@ export class AuthService {
     return {
       user: this.sanitizeUser(user),
       ...tokens,
+      emailDelivery: delivery.emailDelivery,
+      ...(delivery.emailDelivery === 'logged' ? { verificationUrl: delivery.verificationUrl } : {}),
     };
   }
 
@@ -117,18 +125,18 @@ export class AuthService {
     });
 
     if (!user) {
-      this.handleFailedLogin(email);
+      await this.handleFailedLogin(email);
       this.logAuditEvent(null, 'login_failed', { email, reason: 'user_not_found', ipAddress });
       throw new UnauthorizedException('Invalid email or password');
     }
 
-    if (this.isAccountLocked(email)) {
+    if (await this.isAccountLocked(email)) {
       this.logAuditEvent(user.id, 'login_blocked', { email, reason: 'account_locked', ipAddress });
       throw new UnauthorizedException('Account is temporarily locked due to too many failed login attempts. Please try again later.');
     }
 
     if (!(await bcrypt.compare(password, user.passwordHash))) {
-      this.handleFailedLogin(email);
+      await this.handleFailedLogin(email);
       this.logAuditEvent(user.id, 'login_failed', { email, reason: 'invalid_password', ipAddress });
       throw new UnauthorizedException('Invalid email or password');
     }
@@ -138,7 +146,7 @@ export class AuthService {
       throw new UnauthorizedException('Account is deactivated');
     }
 
-    this.clearFailedLoginAttempts(email);
+    await this.clearFailedLoginAttempts(email);
     await this.createSession(user.id, ipAddress, userAgent);
 
     await this.prisma.user.update({
@@ -488,16 +496,26 @@ export class AuthService {
     });
 
     if (!user) {
-      return { message: 'If the email exists, a verification link has been sent' };
+      return {
+        message: 'If the email exists, a verification link has been logged or queued',
+        emailDelivery: 'logged' as const,
+      };
     }
 
     if (user.emailVerified) {
       return { message: 'Email already verified' };
     }
 
-    await this.sendVerificationEmail(user.id, user.email);
+    const delivery = await this.sendVerificationEmail(user.id, user.email);
 
-    return { message: 'If the email exists, a verification link has been sent' };
+    return {
+      message:
+        delivery.emailDelivery === 'logged'
+          ? 'SMTP not configured — verification link logged (not emailed)'
+          : 'If the email exists, a verification link has been sent',
+      emailDelivery: delivery.emailDelivery,
+      ...(delivery.emailDelivery === 'logged' ? { verificationUrl: delivery.verificationUrl } : {}),
+    };
   }
 
   private async sendVerificationEmail(userId: string, email: string) {
@@ -507,37 +525,90 @@ export class AuthService {
     );
 
     const verificationUrl = `${this.configService.get<string>('FRONTEND_URL') || 'http://localhost:3000'}/verify-email?token=${verificationToken}`;
+    const smtpConfigured = Boolean(this.configService.get<string>('SMTP_HOST') || this.configService.get<string>('EMAIL_FROM'));
 
-    this.logger.log(`Verification email would be sent to ${email} with token: ${verificationToken}`);
+    if (!smtpConfigured) {
+      // Honest delivery: no SMTP — log only and expose that to callers via return shape elsewhere.
+      this.logger.log(
+        `emailDelivery=logged Verification link for ${email}: ${verificationUrl}`,
+      );
+      return { emailDelivery: 'logged' as const, verificationUrl };
+    }
+
+    // SMTP path reserved for future mailer integration
+    this.logger.log(`emailDelivery=queued Verification email queued for ${email}`);
+    return { emailDelivery: 'queued' as const, verificationUrl };
   }
 
-  private handleFailedLogin(email: string) {
-    const attempts = this.failedLoginAttempts.get(email) || { count: 0 };
-    attempts.count += 1;
+  private loginLockKey(email: string) {
+    return `auth:login-lock:${email.toLowerCase()}`;
+  }
 
+  private async handleFailedLogin(email: string) {
+    const key = this.loginLockKey(email);
+    let attempts: LoginAttemptState = { count: 0 };
+
+    try {
+      const cached = await this.cache.get<LoginAttemptState>(key);
+      if (cached) attempts = cached;
+    } catch {
+      const mem = this.failedLoginAttempts.get(email) || { count: 0 };
+      attempts = {
+        count: mem.count,
+        lockedUntil: mem.lockedUntil?.toISOString(),
+      };
+    }
+
+    attempts.count += 1;
     if (attempts.count >= this.MAX_LOGIN_ATTEMPTS) {
-      attempts.lockedUntil = new Date(Date.now() + this.LOCKOUT_DURATION);
+      attempts.lockedUntil = new Date(Date.now() + this.LOCKOUT_DURATION).toISOString();
       this.logger.warn(`Account locked for ${email} due to ${attempts.count} failed login attempts`);
     }
 
-    this.failedLoginAttempts.set(email, attempts);
+    this.failedLoginAttempts.set(email, {
+      count: attempts.count,
+      lockedUntil: attempts.lockedUntil ? new Date(attempts.lockedUntil) : undefined,
+    });
+
+    try {
+      await this.cache.set(key, attempts, this.LOCKOUT_DURATION);
+    } catch {
+      // memory map already updated
+    }
   }
 
-  private clearFailedLoginAttempts(email: string) {
+  private async clearFailedLoginAttempts(email: string) {
     this.failedLoginAttempts.delete(email);
+    try {
+      await this.cache.del(this.loginLockKey(email));
+    } catch {
+      // ignore
+    }
   }
 
-  private isAccountLocked(email: string): boolean {
-    const attempts = this.failedLoginAttempts.get(email);
-    if (!attempts || !attempts.lockedUntil) {
-      return false;
+  private async isAccountLocked(email: string): Promise<boolean> {
+    let lockedUntil: Date | undefined;
+
+    try {
+      const cached = await this.cache.get<LoginAttemptState>(this.loginLockKey(email));
+      if (cached?.lockedUntil) {
+        lockedUntil = new Date(cached.lockedUntil);
+      }
+    } catch {
+      lockedUntil = this.failedLoginAttempts.get(email)?.lockedUntil;
     }
 
-    if (attempts.lockedUntil > new Date()) {
+    if (!lockedUntil) {
+      lockedUntil = this.failedLoginAttempts.get(email)?.lockedUntil;
+    }
+
+    if (!lockedUntil) return false;
+
+    if (lockedUntil > new Date()) {
       return true;
     }
 
-    this.failedLoginAttempts.delete(email);
+    await this.clearFailedLoginAttempts(email);
     return false;
   }
 

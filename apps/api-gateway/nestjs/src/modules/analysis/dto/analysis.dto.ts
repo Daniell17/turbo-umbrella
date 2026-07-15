@@ -55,6 +55,11 @@ export class CreateAnalysisDto {
   @IsString()
   @IsOptional()
   template?: string;
+
+  @ApiPropertyOptional({ description: 'Optional organization workspace ID' })
+  @IsUUID()
+  @IsOptional()
+  organizationId?: string;
 }
 
 export class UpdateAnalysisDto {

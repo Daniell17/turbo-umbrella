@@ -1,6 +1,8 @@
 import { Body, Controller, Get, Header, HttpCode, HttpStatus, Options, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../modules/auth/guards/auth.guards';
+import { RolesGuard } from '../../common/guards/roles.guard';
+import { Roles } from '../../common/decorators/roles.decorator';
 import { QStashSignatureGuard } from '../../modules/qstash/qstash-signature.guard';
 import {
   IngestionOrchestratorService,
@@ -25,7 +27,7 @@ export class StatsController {
     private readonly understat: UnderstatService,
   ) {}
 
-  @Options(['status', 'sync/status', 'sources', 'warehouse/summary'])
+  @Options(['status', 'sync/status', 'sources', 'warehouse/summary', 'teams', 'players'])
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'CORS preflight for public stats GET routes' })
   preflightPublicStats() {
@@ -33,8 +35,6 @@ export class StatsController {
   }
 
   @Get('players')
-  @UseGuards(JwtAuthGuard)
-  @ApiBearerAuth()
   @ApiOperation({ summary: 'Search PlayerSeasonStats by name for player compare' })
   @ApiQuery({ name: 'q', required: false, description: 'Player name search term' })
   @ApiQuery({ name: 'search', required: false, description: 'Alias for q (frontend compat)' })
@@ -62,18 +62,39 @@ export class StatsController {
     return { players: result.players, total: result.total };
   }
 
-  @Get('players/:id')
+  @Get('resolve')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Full warehouse player row with market value and season history' })
+  @ApiOperation({
+    summary: 'Resolve warehouse entities by name / external id (alias map + PlayerSeasonStats)',
+  })
+  @ApiQuery({ name: 'q', required: true, description: 'Name or external id to resolve' })
+  @ApiQuery({ name: 'source', required: false, description: 'e.g. understat, fbref' })
+  @ApiQuery({ name: 'entityType', required: false, description: 'Default: player' })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  async resolveEntities(
+    @Query('q') q?: string,
+    @Query('source') source?: string,
+    @Query('entityType') entityType?: string,
+    @Query('limit') limit?: string,
+  ) {
+    const parsedLimit = limit ? parseInt(limit, 10) : undefined;
+    return this.statsQuery.resolveEntities({
+      q: q ?? '',
+      source,
+      entityType,
+      limit: Number.isFinite(parsedLimit) ? parsedLimit : undefined,
+    });
+  }
+
+  @Get('players/:id')
+  @ApiOperation({ summary: 'Full warehouse player row with market value and season history (Public)' })
   async getPlayer(@Param('id') id: string) {
     const player = await this.statsQuery.getPlayerById(id);
     return { player };
   }
 
   @Get('teams')
-  @UseGuards(JwtAuthGuard)
-  @ApiBearerAuth()
   @ApiOperation({ summary: 'Browse TeamSeasonStats warehouse for teams page' })
   @ApiQuery({ name: 'q', required: false, description: 'Team name search term' })
   @ApiQuery({ name: 'search', required: false, description: 'Alias for q (frontend compat)' })
@@ -99,12 +120,21 @@ export class StatsController {
   }
 
   @Get('teams/:id')
-  @UseGuards(JwtAuthGuard)
-  @ApiBearerAuth()
   @ApiOperation({ summary: 'Warehouse team season stats with top players' })
   async getTeam(@Param('id') id: string) {
     const team = await this.statsQuery.getTeamById(id);
     return { team };
+  }
+
+  @Get('teams/:id/matches')
+  @ApiOperation({ summary: 'Warehouse match history for a team (DNA / scouting)' })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  async getTeamMatches(@Param('id') id: string, @Query('limit') limit?: string) {
+    const parsed = limit ? parseInt(limit, 10) : 12;
+    return this.statsQuery.getTeamMatchHistory(
+      id,
+      Number.isFinite(parsed) ? parsed : 12,
+    );
   }
 
   @Get('leaders')
@@ -174,7 +204,8 @@ export class StatsController {
   }
 
   @Post('sync')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
   @ApiBearerAuth()
   @HttpCode(HttpStatus.OK)
   sync(@Body() body: { source?: IngestionSource; season?: number }) {
@@ -182,7 +213,8 @@ export class StatsController {
   }
 
   @Post('sync/understat')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
   @ApiBearerAuth()
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Sync a single Understat league into the warehouse' })
@@ -197,24 +229,36 @@ export class StatsController {
   }
 
   @Post('jobs/enqueue')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @ApiBearerAuth()
   @HttpCode(HttpStatus.ACCEPTED)
   enqueue(@Body() body: { source?: IngestionSource; season?: number }) {
     return this.jobs.enqueueSync(body.source ?? 'all', body.season);
   }
 
   @Post('jobs/enqueue/staggered')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @ApiBearerAuth()
   @HttpCode(HttpStatus.ACCEPTED)
   enqueueStaggered(@Body() body: { season?: number }) {
     return this.jobs.enqueueAllStaggered(body.season);
   }
 
   @Post('jobs/schedule')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @ApiBearerAuth()
   @HttpCode(HttpStatus.OK)
   schedule(@Body() body: { cron?: string }) {
     return this.jobs.upsertSchedule(body.cron);
   }
 
   @Post('sync/schedule')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @ApiBearerAuth()
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Upsert daily stats sync cron via QStash (alias for POST /stats/jobs/schedule)',

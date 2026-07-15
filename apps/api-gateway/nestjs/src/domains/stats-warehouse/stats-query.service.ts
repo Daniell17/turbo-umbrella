@@ -336,4 +336,175 @@ export class StatsQueryService {
       topPlayers: ranked,
     };
   }
+
+  async getTeamMatchHistory(teamKey: string, limit = 12) {
+    const key = teamKey.trim();
+    if (!key) return { teamName: null, matches: [] as unknown[] };
+
+    const teamRow = await this.prisma.teamSeasonStats.findFirst({
+      where: {
+        OR: [
+          { id: key },
+          { externalId: key },
+          { teamName: { equals: key, mode: 'insensitive' } },
+        ],
+      },
+      orderBy: { updatedAt: 'desc' },
+    });
+    const teamName = teamRow?.teamName ?? key;
+
+    const rows = await this.prisma.matchSeasonStats.findMany({
+      where: {
+        OR: [
+          { homeTeam: { contains: teamName, mode: 'insensitive' } },
+          { awayTeam: { contains: teamName, mode: 'insensitive' } },
+        ],
+      },
+      orderBy: { playedAt: 'desc' },
+      take: Math.min(Math.max(limit, 1), 40),
+    });
+
+    return {
+      teamName,
+      matches: rows.map((m) => ({
+        match_id: m.externalId || m.id,
+        date: m.playedAt?.toISOString?.() ?? m.scrapedAt.toISOString(),
+        home: m.homeTeam,
+        away: m.awayTeam,
+        score: {
+          home: m.homeGoals,
+          away: m.awayGoals,
+        },
+        competition: m.competition,
+        season: m.season,
+        source: m.source,
+        results: [],
+      })),
+    };
+  }
+
+  /** Normalize player/team names for fuzzy warehouse matching. */
+  normalizeName(name: string): string {
+    return name
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  /**
+   * Resolve warehouse entities by query string.
+   * Checks ExternalEntityMap first, then falls back to PlayerSeasonStats name match.
+   */
+  async resolveEntities(params: {
+    q: string;
+    source?: string;
+    entityType?: string;
+    limit?: number;
+  }): Promise<{
+    query: string;
+    normalizedQuery: string;
+    matches: Array<{
+      score: number;
+      entityType: string;
+      source: string;
+      externalId: string;
+      canonicalId: string;
+      displayName: string;
+      fromMap: boolean;
+      season?: string | null;
+      teamName?: string | null;
+      warehouseId?: string;
+    }>;
+  }> {
+    const query = (params.q ?? '').trim();
+    const normalizedQuery = this.normalizeName(query);
+    const limit = Math.min(Math.max(params.limit ?? 10, 1), 50);
+    const entityType = params.entityType ?? 'player';
+
+    if (!normalizedQuery) {
+      return { query, normalizedQuery, matches: [] };
+    }
+
+    const mapWhere: Record<string, unknown> = {
+      entityType,
+      OR: [
+        { normalizedName: { contains: normalizedQuery } },
+        { displayName: { contains: query, mode: 'insensitive' } },
+        { externalId: query },
+        { canonicalId: query },
+      ],
+    };
+    if (params.source) {
+      mapWhere.source = params.source;
+    }
+
+    const mapped = await this.prisma.externalEntityMap.findMany({
+      where: mapWhere,
+      take: limit,
+      orderBy: { updatedAt: 'desc' },
+    });
+
+    const mapMatches = mapped.map((row) => {
+      const exact =
+        row.normalizedName === normalizedQuery ||
+        row.externalId === query ||
+        row.canonicalId === query;
+      return {
+        score: exact ? 1 : row.normalizedName.startsWith(normalizedQuery) ? 0.85 : 0.7,
+        entityType: row.entityType,
+        source: row.source,
+        externalId: row.externalId,
+        canonicalId: row.canonicalId,
+        displayName: row.displayName,
+        fromMap: true,
+      };
+    });
+
+    const playerWhere: Record<string, unknown> = {
+      position: { not: 'TEAM' },
+      playerName: { contains: query, mode: 'insensitive' },
+    };
+    if (params.source) {
+      playerWhere.source = params.source;
+    }
+
+    const players = await this.prisma.playerSeasonStats.findMany({
+      where: playerWhere,
+      take: limit,
+      orderBy: { updatedAt: 'desc' },
+    });
+
+    const playerMatches = players.map((row) => {
+      const normalized = this.normalizeName(row.playerName);
+      const exact = normalized === normalizedQuery;
+      return {
+        score: exact ? 0.95 : normalized.startsWith(normalizedQuery) ? 0.75 : 0.55,
+        entityType: 'player',
+        source: row.source,
+        externalId: row.externalId,
+        canonicalId: row.id,
+        displayName: row.playerName,
+        fromMap: false,
+        season: row.season,
+        teamName: row.teamName,
+        warehouseId: row.id,
+      };
+    });
+
+    const seen = new Set<string>();
+    const matches = [...mapMatches, ...playerMatches]
+      .sort((a, b) => b.score - a.score)
+      .filter((m) => {
+        const key = `${m.source}:${m.externalId}:${m.entityType}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .slice(0, limit);
+
+    return { query, normalizedQuery, matches };
+  }
 }

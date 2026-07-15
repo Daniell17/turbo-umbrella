@@ -22,6 +22,7 @@ export class PythonClientService {
   private readonly baseUrl: string;
   private readonly timeout: number;
   private readonly analysisTimeout: number;
+  private readonly serviceToken: string;
   private lastHealthLatencyMs: number | null = null;
 
   constructor(
@@ -34,6 +35,16 @@ export class PythonClientService {
     );
     this.timeout = this.configService.get<number>('pythonApi.timeout') ?? 300000;
     this.analysisTimeout = this.configService.get<number>('pythonApi.analysisTimeout') ?? 600000;
+    this.serviceToken = this.configService.get<string>('pythonApi.serviceToken') ?? '';
+  }
+
+  private authHeaders(extra?: Record<string, string>): Record<string, string> {
+    const headers: Record<string, string> = { ...(extra ?? {}) };
+    if (this.serviceToken) {
+      headers['X-ML-Service-Token'] = this.serviceToken;
+      headers.Authorization = `Bearer ${this.serviceToken}`;
+    }
+    return headers;
   }
 
   getBaseUrl(): string {
@@ -83,7 +94,11 @@ export class PythonClientService {
   async get<T = unknown>(path: string, params?: Record<string, string>): Promise<T> {
     return this.withRetry(`GET ${path}`, async () => {
       const response = await firstValueFrom(
-        this.httpService.get<T>(this.url(path), { params, timeout: this.timeout }),
+        this.httpService.get<T>(this.url(path), {
+          params,
+          timeout: this.timeout,
+          headers: this.authHeaders(),
+        }),
       );
       return response.data;
     });
@@ -92,7 +107,34 @@ export class PythonClientService {
   async post<T = unknown>(path: string, body?: unknown): Promise<T> {
     return this.withRetry(`POST ${path}`, async () => {
       const response = await firstValueFrom(
-        this.httpService.post<T>(this.url(path), body ?? {}, { timeout: this.timeout }),
+        this.httpService.post<T>(this.url(path), body ?? {}, {
+          timeout: this.timeout,
+          headers: this.authHeaders(),
+        }),
+      );
+      return response.data;
+    });
+  }
+
+  async put<T = unknown>(path: string, body?: unknown): Promise<T> {
+    return this.withRetry(`PUT ${path}`, async () => {
+      const response = await firstValueFrom(
+        this.httpService.put<T>(this.url(path), body ?? {}, {
+          timeout: this.timeout,
+          headers: this.authHeaders(),
+        }),
+      );
+      return response.data;
+    });
+  }
+
+  async delete<T = unknown>(path: string): Promise<T> {
+    return this.withRetry(`DELETE ${path}`, async () => {
+      const response = await firstValueFrom(
+        this.httpService.delete<T>(this.url(path), {
+          timeout: this.timeout,
+          headers: this.authHeaders(),
+        }),
       );
       return response.data;
     });
@@ -125,7 +167,7 @@ export class PythonClientService {
     return this.withRetry(`POST ${path}`, async () => {
       const response = await firstValueFrom(
         this.httpService.post(this.url(path), formData, {
-          headers: formData.getHeaders(),
+          headers: this.authHeaders(formData.getHeaders() as Record<string, string>),
           timeout,
           maxBodyLength: Infinity,
           maxContentLength: Infinity,
@@ -140,6 +182,7 @@ export class PythonClientService {
       this.httpService.get(this.url(path), {
         responseType: 'stream',
         timeout: this.timeout,
+        headers: this.authHeaders(),
       }),
     );
     res.set(response.headers as Record<string, string>);
@@ -155,6 +198,7 @@ export class PythonClientService {
       this.httpService.post(this.url(path), body ?? {}, {
         responseType: 'stream',
         timeout: this.timeout,
+        headers: this.authHeaders(),
       }),
     );
     res.set(response.headers as Record<string, string>);
@@ -171,7 +215,10 @@ export class PythonClientService {
           modules_available?: Record<string, boolean>;
           analysis_modules_available?: boolean;
           version?: string;
-        }>(this.url('/health'), { timeout: Math.min(this.timeout, 10000) }),
+        }>(this.url('/health'), {
+          timeout: Math.min(this.timeout, 10000),
+          headers: this.authHeaders(),
+        }),
       );
       const latencyMs = Date.now() - started;
       this.lastHealthLatencyMs = latencyMs;

@@ -89,3 +89,6 @@ restructure.py
 
 # Legacy root backend (monorepo now uses apps/ml-core/backend)
 /backend/
+
+# Local e2e probe artifacts
+.e2e-tmp/

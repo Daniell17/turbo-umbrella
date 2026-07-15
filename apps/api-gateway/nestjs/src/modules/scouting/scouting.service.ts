@@ -12,41 +12,78 @@ export class ScoutingService {
   ) {}
 
   async searchTeams(query: string) {
-    const key = query.toLowerCase();
-    const teams = await this.prisma.team.findMany({
-      where: { name: { contains: key, mode: 'insensitive' } },
-      take: 20,
-    });
-    if (teams.length > 0) {
-      return teams.map((t) => ({ id: t.id, name: t.name, source: 'database' }));
+    const key = query.trim();
+    if (!key) return { teams: [] as Array<{ id: string; name: string; source: string }> };
+
+    const [dbTeams, warehouseTeams] = await Promise.all([
+      this.prisma.team.findMany({
+        where: { name: { contains: key, mode: 'insensitive' } },
+        take: 20,
+      }),
+      this.prisma.teamSeasonStats.findMany({
+        where: { teamName: { contains: key, mode: 'insensitive' } },
+        take: 20,
+        orderBy: { updatedAt: 'desc' },
+        distinct: ['teamName'],
+      }),
+    ]);
+
+    const seen = new Set<string>();
+    const teams: Array<{ id: string; name: string; source: string; league?: string | null }> = [];
+
+    for (const t of dbTeams) {
+      const id = t.id;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      teams.push({ id, name: t.name, source: 'database', league: t.league });
     }
-    return [
-      { id: key.replace(/\s+/g, '_'), name: query, source: 'resolved' },
-    ];
+    for (const row of warehouseTeams) {
+      const id = row.externalId || row.id;
+      if (seen.has(id) || seen.has(row.teamName.toLowerCase())) continue;
+      seen.add(id);
+      seen.add(row.teamName.toLowerCase());
+      teams.push({
+        id,
+        name: row.teamName,
+        source: 'warehouse',
+        league: row.league,
+      });
+    }
+
+    return { teams };
   }
 
   async generateOppositionReport(userId: string, teamName: string) {
-    const teamId = teamName.toLowerCase().replace(/\s+/g, '_');
+    const resolved = await this.resolveTeam(teamName);
+    if (!resolved) {
+      throw new NotFoundException(
+        `No team found for "${teamName}". Sync the warehouse or pick a known club.`,
+      );
+    }
+
+    const teamId = resolved.id;
     let profile: Record<string, unknown>;
     try {
       profile = (await this.python.post('/dna/opponent-profile', {
         opponent_id: teamId,
-        team_name: teamName,
+        team_name: resolved.name,
       })) as Record<string, unknown>;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.logger.warn(`DNA opponent profile fallback: ${message}`);
       profile = {
-        opponent_name: teamName,
+        opponent_name: resolved.name,
         strengths: ['Build-up through midfield'],
         weaknesses: ['Vulnerable on transitions'],
       };
     }
 
-    const warehouseStats = await this.loadWarehouseTeamStats(teamName);
+    const warehouseStats = await this.loadWarehouseTeamStats(resolved.name);
 
     const report = {
-      team_name: teamName,
+      team_name: resolved.name,
+      team_id: teamId,
+      team_source: resolved.source,
       build_up_patterns: profile['tactical_signature'] || {},
       pressing_triggers: (profile['tactical_signature'] as Record<string, string>)?.pressing_style || 'mid',
       attacking_zones: (profile['strengths'] as string[]) || [],
@@ -67,13 +104,42 @@ export class ScoutingService {
     const saved = await this.prisma.oppositionReport.create({
       data: {
         userId,
-        teamName,
+        teamName: resolved.name,
         teamId,
         report: report as object,
       },
     });
 
     return { id: saved.id, ...report };
+  }
+
+  private async resolveTeam(teamName: string): Promise<{ id: string; name: string; source: string } | null> {
+    const key = teamName.trim();
+    if (!key) return null;
+
+    const db = await this.prisma.team.findFirst({
+      where: { name: { equals: key, mode: 'insensitive' } },
+    });
+    if (db) return { id: db.id, name: db.name, source: 'database' };
+
+    const warehouse = await this.prisma.teamSeasonStats.findFirst({
+      where: { teamName: { equals: key, mode: 'insensitive' } },
+      orderBy: { updatedAt: 'desc' },
+    });
+    if (warehouse) {
+      return {
+        id: warehouse.externalId || warehouse.id,
+        name: warehouse.teamName,
+        source: 'warehouse',
+      };
+    }
+
+    const fuzzy = await this.searchTeams(key);
+    const first = fuzzy.teams[0];
+    if (first && first.name.toLowerCase().includes(key.toLowerCase())) {
+      return { id: first.id, name: first.name, source: first.source };
+    }
+    return null;
   }
 
   private async loadWarehouseTeamStats(teamName: string) {

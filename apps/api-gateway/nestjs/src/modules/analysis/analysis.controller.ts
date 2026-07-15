@@ -14,7 +14,6 @@ import {
   HttpCode,
   HttpStatus,
   Res,
-  ParseIntPipe,
   Headers,
 } from '@nestjs/common';
 import { Response } from 'express';
@@ -32,6 +31,7 @@ import { AnalysisService } from './analysis.service';
 import { AnalysisUploadInterceptor } from './analysis-upload.interceptor';
 import { CollaborationService } from '../collaboration/collaboration.service';
 import { JwtAuthGuard } from '../auth/guards/auth.guards';
+import { parseOptionalInt } from '../../common/utils/parse-optional-int';
 import {
   CreateAnalysisDto,
   UpdateAnalysisDto,
@@ -116,15 +116,15 @@ export class AnalysisController {
     @Query('from') from?: string,
     @Query('to') to?: string,
     @Query('status') status?: string,
-    @Query('skip', new ParseIntPipe({ optional: true })) skip?: number,
-    @Query('limit', new ParseIntPipe({ optional: true })) limit?: number,
+    @Query('skip') skipRaw?: string,
+    @Query('limit') limitRaw?: string,
   ) {
     return await this.analysisService.getReports(req.user.id, {
       from,
       to,
       status,
-      skip,
-      limit,
+      skip: parseOptionalInt(skipRaw, 0, { min: 0 }),
+      limit: parseOptionalInt(limitRaw, 20, { min: 1, max: 100 }),
     });
   }
 
@@ -296,11 +296,16 @@ export class AnalysisController {
   async getComments(
     @Param('id') id: string,
     @Request() req,
-    @Query('skip', new ParseIntPipe({ optional: true })) skip?: number,
-    @Query('limit', new ParseIntPipe({ optional: true })) limit?: number,
+    @Query('skip') skipRaw?: string,
+    @Query('limit') limitRaw?: string,
   ) {
     return {
-      data: await this.collaborationService.getComments(id, req.user.id, skip ?? 0, limit ?? 20),
+      data: await this.collaborationService.getComments(
+        id,
+        req.user.id,
+        parseOptionalInt(skipRaw, 0, { min: 0 }),
+        parseOptionalInt(limitRaw, 20, { min: 1, max: 100 }),
+      ),
     };
   }
 

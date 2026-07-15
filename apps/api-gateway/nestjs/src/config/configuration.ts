@@ -17,6 +17,7 @@ export const configuration = () => ({
       'http://localhost:8000',
     timeout: parseInt(process.env.PYTHON_API_TIMEOUT, 10) || 300000,
     analysisTimeout: parseInt(process.env.PYTHON_ANALYSIS_TIMEOUT, 10) || 600000,
+    serviceToken: process.env.ML_SERVICE_TOKEN || process.env.PYTHON_SERVICE_TOKEN || '',
   },
 
   // File upload configuration
@@ -28,6 +29,16 @@ export const configuration = () => ({
       'video/mp4,video/webm,video/quicktime,video/x-msvideo,video/x-matroska'
     ).split(','),
   },
+
+  email: {
+    resendApiKey: process.env.RESEND_API_KEY || '',
+    smtpUrl: process.env.SMTP_URL || '',
+    from: process.env.EMAIL_FROM || 'Football Analysis <onboarding@resend.dev>',
+  },
+
+  // Prod honesty / feature flags
+  allowMockAnalysis: process.env.ALLOW_MOCK_ANALYSIS === 'true',
+  mlServiceToken: process.env.ML_SERVICE_TOKEN || process.env.PYTHON_SERVICE_TOKEN || '',
 
   // Database configuration
   database: {

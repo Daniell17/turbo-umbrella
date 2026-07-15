@@ -52,6 +52,38 @@ export class PlayersController {
     );
   }
 
+  // Static paths must be registered before `:id` or Nest treats "position" / "compare" as UUIDs.
+  @Get('position/:position/metrics')
+  @ApiOperation({ summary: 'Get position-specific metrics (Public)' })
+  @ApiQuery({ name: 'teamId', required: false, type: String })
+  @ApiResponse({
+    status: 200,
+    description: 'Position metrics retrieved successfully',
+  })
+  async getPositionSpecificMetrics(
+    @Param('position') position: string,
+    @Query('teamId') teamId?: string,
+  ) {
+    return {
+      data: await this.playersService.getPositionSpecificMetrics(
+        position,
+        teamId,
+      ),
+    };
+  }
+
+  @Post('compare')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Compare multiple players (Auth Required)' })
+  @ApiResponse({ status: 200, description: 'Players compared successfully' })
+  @ApiResponse({ status: 400, description: 'At least 2 players required' })
+  async comparePlayers(@Body() body: { playerIds: string[] }) {
+    return {
+      data: await this.playersService.comparePlayers(body.playerIds),
+    };
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'Get player details (Public)' })
   @ApiResponse({ status: 200, description: 'Player retrieved successfully' })
@@ -92,37 +124,6 @@ export class PlayersController {
   ) {
     return {
       data: await this.playersService.getPerformanceTrends(id, days || 30),
-    };
-  }
-
-  @Get('position/:position/metrics')
-  @ApiOperation({ summary: 'Get position-specific metrics (Public)' })
-  @ApiQuery({ name: 'teamId', required: false, type: String })
-  @ApiResponse({
-    status: 200,
-    description: 'Position metrics retrieved successfully',
-  })
-  async getPositionSpecificMetrics(
-    @Param('position') position: string,
-    @Query('teamId') teamId?: string,
-  ) {
-    return {
-      data: await this.playersService.getPositionSpecificMetrics(
-        position,
-        teamId,
-      ),
-    };
-  }
-
-  @Post('compare')
-  @UseGuards(JwtAuthGuard)
-  @ApiBearerAuth()
-  @ApiOperation({ summary: 'Compare multiple players (Auth Required)' })
-  @ApiResponse({ status: 200, description: 'Players compared successfully' })
-  @ApiResponse({ status: 400, description: 'At least 2 players required' })
-  async comparePlayers(@Body() body: { playerIds: string[] }) {
-    return {
-      data: await this.playersService.comparePlayers(body.playerIds),
     };
   }
 }

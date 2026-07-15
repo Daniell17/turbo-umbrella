@@ -7,7 +7,19 @@ import {
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 
-type FavoritesJson = { playerIds?: string[] };
+type FavoritesJson = {
+  playerIds?: string[];
+  teams?: Array<{
+    id: string;
+    name: string;
+    crest?: string;
+    logoUrl?: string;
+    league?: string;
+    country?: string;
+    addedAt: number;
+  }>;
+  alertTeamIds?: string[];
+};
 
 @Injectable()
 export class UsersService {
@@ -18,7 +30,7 @@ export class UsersService {
       where: { userId },
       select: { favorites: true },
     });
-    return (preferences?.favorites as FavoritesJson | null) ?? { playerIds: [] };
+    return (preferences?.favorites as FavoritesJson | null) ?? { playerIds: [], teams: [] };
   }
 
   private async saveFavoritesJson(userId: string, favorites: FavoritesJson) {
@@ -86,7 +98,7 @@ export class UsersService {
     }
 
     const updated = [...playerIds, playerStatsId];
-    await this.saveFavoritesJson(userId, { playerIds: updated });
+    await this.saveFavoritesJson(userId, { ...favorites, playerIds: updated });
 
     return {
       message: 'Player added to favorites',
@@ -103,12 +115,79 @@ export class UsersService {
     }
 
     const updated = playerIds.filter((id) => id !== playerStatsId);
-    await this.saveFavoritesJson(userId, { playerIds: updated });
+    await this.saveFavoritesJson(userId, { ...favorites, playerIds: updated });
 
     return {
       message: 'Player removed from favorites',
       player_ids: updated,
     };
+  }
+
+  async getFavoriteTeams(userId: string) {
+    const favorites = await this.getFavoritesJson(userId);
+    const teams = [...(favorites.teams ?? [])].sort((a, b) => b.addedAt - a.addedAt);
+    return {
+      teams,
+      alert_team_ids: favorites.alertTeamIds ?? [],
+    };
+  }
+
+  async putFavoriteTeams(
+    userId: string,
+    body: {
+      teams?: FavoritesJson['teams'];
+      alert_team_ids?: string[];
+    },
+  ) {
+    const favorites = await this.getFavoritesJson(userId);
+    const teams = Array.isArray(body.teams) ? body.teams : favorites.teams ?? [];
+    const alertTeamIds = Array.isArray(body.alert_team_ids)
+      ? body.alert_team_ids
+      : favorites.alertTeamIds ?? [];
+    await this.saveFavoritesJson(userId, {
+      ...favorites,
+      teams,
+      alertTeamIds,
+    });
+    return {
+      teams: [...teams].sort((a, b) => b.addedAt - a.addedAt),
+      alert_team_ids: alertTeamIds,
+    };
+  }
+
+  async addFavoriteTeam(
+    userId: string,
+    team: {
+      id: string;
+      name: string;
+      crest?: string;
+      logoUrl?: string;
+      league?: string;
+      country?: string;
+    },
+  ) {
+    if (!team?.id?.trim() || !team?.name?.trim()) {
+      throw new BadRequestException('team id and name are required');
+    }
+    const favorites = await this.getFavoritesJson(userId);
+    const teams = (favorites.teams ?? []).filter((t) => t.id !== team.id);
+    teams.push({ ...team, addedAt: Date.now() });
+    await this.saveFavoritesJson(userId, { ...favorites, teams });
+    return this.getFavoriteTeams(userId);
+  }
+
+  async removeFavoriteTeam(userId: string, teamId: string) {
+    const favorites = await this.getFavoritesJson(userId);
+    const teams = favorites.teams ?? [];
+    if (!teams.some((t) => t.id === teamId)) {
+      throw new NotFoundException('Team not in favorites');
+    }
+    await this.saveFavoritesJson(userId, {
+      ...favorites,
+      teams: teams.filter((t) => t.id !== teamId),
+      alertTeamIds: (favorites.alertTeamIds ?? []).filter((id) => id !== teamId),
+    });
+    return this.getFavoriteTeams(userId);
   }
 
   async getActivity(userId: string, limit = 20) {

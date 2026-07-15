@@ -12,8 +12,16 @@ from backend.api.models import (
 )
 from backend.api.utils import load_analysis_results, get_all_analysis_ids, save_analysis_results
 from backend.api.exceptions import AnalysisNotFoundError, VideoProcessingError
+from backend.api.provenance import (
+    build_provenance,
+    require_mock_allowed,
+)
 
 logger = logging.getLogger(__name__)
+
+# Job status lives in this process-local dict while a video is processing.
+# Nest gateway should persist progress on the Prisma Analysis row (source of truth
+# for clients) by polling /analysis/{id}/status — do not treat this dict as durable.
 
 # Core analysis modules
 try:
@@ -81,8 +89,11 @@ class AnalysisService:
             self._storage[analysis_id]["status"] = "processing"
             self._storage[analysis_id]["progress"] = 0
             
-            # Use mock processing if modules unavailable or cv2 missing
+            # Use mock processing if modules unavailable.
+            # NOTE: job status is also mirrored to Nest Prisma Analysis rows by the gateway;
+            # this in-memory `_storage` is process-local and lost on restart.
             if not self.modules_available:
+                require_mock_allowed("Mock video analysis")
                 await self._mock_video_processing(analysis_id, video_path)
                 return
             
@@ -200,10 +211,18 @@ class AnalysisService:
                     logger.warning(f"Frame {frame_count} analysis error: {e}")
 
             cap.release()
+            mock_fallback = False
             if not results:
+                require_mock_allowed("Empty-pipeline mock frame fallback")
                 results.append(self._generate_mock_frame_result(max(1, frame_count)))
+                mock_fallback = True
 
-            self._complete_analysis(analysis_id, results, total_frames)
+            self._complete_analysis(
+                analysis_id,
+                results,
+                total_frames,
+                mock=mock_fallback,
+            )
 
         except Exception as e:
             logger.error(f"Critical error in video processing for {analysis_id}: {e}", exc_info=True)
@@ -214,17 +233,31 @@ class AnalysisService:
             self._storage[analysis_id]["progress"] = progress
             self._storage[analysis_id]["current_frame"] = frame_count
 
-    def _complete_analysis(self, analysis_id: str, results: List[AnalysisResult], total_frames: int):
+    def _complete_analysis(
+        self,
+        analysis_id: str,
+        results: List[AnalysisResult],
+        total_frames: int,
+        *,
+        mock: bool = False,
+        confidence: float = 0.85,
+    ):
         if analysis_id not in self._storage:
             return
             
         summary = self._generate_summary(results)
+        provenance = build_provenance(
+            modules_available=self.modules_available and not mock,
+            mock=mock or not self.modules_available,
+            confidence=0.15 if mock else confidence,
+        )
         
         self._storage[analysis_id].update({
             "status": "completed",
             "progress": 100,
             "results": results,
-            "summary": summary
+            "summary": summary,
+            **provenance,
         })
         
         # Persistent storage
@@ -232,10 +265,11 @@ class AnalysisService:
             metadata = {
                 "total_frames": total_frames,
                 "processed_frames": len(results) * 3, # Approx based on skip
-                "filename": self._storage[analysis_id]["filename"]
+                "filename": self._storage[analysis_id]["filename"],
+                **provenance,
             }
             save_analysis_results(analysis_id, results, summary, metadata)
-            logger.info(f"Analysis results saved for {analysis_id}")
+            logger.info(f"Analysis results saved for {analysis_id} (mock={mock})")
         except Exception as e:
             logger.error(f"Error saving results for {analysis_id}: {e}")
 
@@ -361,12 +395,19 @@ class AnalysisService:
         }
 
     async def _mock_video_processing(self, analysis_id: str, video_path: str):
-        """Generate empty analysis when dependencies are missing"""
+        """Generate mock analysis when dependencies are missing (dev only)."""
+        require_mock_allowed("Mock video processing")
+        logger.warning(
+            "Running mock video processing for %s (ALLOW_MOCK_ANALYSIS) path=%s",
+            analysis_id,
+            video_path,
+        )
         for i in range(10):
             await asyncio.sleep(0.5)
             self._update_progress(analysis_id, (i + 1) * 10, 0)
-        
-        self._complete_analysis(analysis_id, [], 0)
+
+        mock_frame = self._generate_mock_frame_result(1)
+        self._complete_analysis(analysis_id, [mock_frame], 0, mock=True, confidence=0.15)
 
     # Retrieval Methods
     def get_status(self, analysis_id: str) -> Optional[Dict]:
@@ -395,6 +436,55 @@ class AnalysisService:
             # Conversion logic if needed, assuming saved is dicts
             return [AnalysisResult(**r) if isinstance(r, dict) else r for r in saved.get("results", [])]
         return None
+
+    def get_result_payload(self, analysis_id: str) -> Optional[Dict[str, Any]]:
+        """Full result payload including provenance for gateway/clients."""
+        results = self.get_results(analysis_id)
+        if results is None:
+            return None
+
+        summary: Dict[str, Any] = {}
+        provenance = build_provenance(
+            modules_available=self.modules_available,
+            mock=False,
+        )
+
+        if analysis_id in self._storage:
+            data = self._storage[analysis_id]
+            summary = data.get("summary") or self._generate_summary(results)
+            provenance = build_provenance(
+                modules_available=bool(data.get("modules_available", {}).get("analysis", self.modules_available)),
+                mock=bool(data.get("mock", False)),
+                confidence=data.get("confidence"),
+                model_version=data.get("modelVersion"),
+            )
+            # Prefer fields already stamped on the job
+            for key in ("degraded", "mock", "modelVersion", "confidence", "modules_available"):
+                if key in data:
+                    provenance[key] = data[key]
+        else:
+            saved = load_analysis_results(analysis_id)
+            if saved:
+                summary = saved.get("summary") or self._generate_summary(results)
+                meta = saved.get("metadata") or {}
+                provenance = build_provenance(
+                    modules_available=bool(
+                        (meta.get("modules_available") or {}).get("analysis", self.modules_available)
+                    ),
+                    mock=bool(meta.get("mock", False)),
+                    confidence=meta.get("confidence"),
+                    model_version=meta.get("modelVersion") or meta.get("model_version"),
+                )
+                for key in ("degraded", "mock", "modelVersion", "confidence", "modules_available"):
+                    if key in meta:
+                        provenance[key] = meta[key]
+
+        return {
+            "analysis_id": analysis_id,
+            "results": results,
+            "summary": summary,
+            **provenance,
+        }
 
     def list_analyses(self) -> List[Dict]:
         analyses = []

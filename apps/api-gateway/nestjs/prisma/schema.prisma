@@ -34,6 +34,8 @@ model User {
   liveAnalyses   LiveAnalysis[]
   activityLogs   ActivityLog[]
   adviceSessions AdviceSession[]
+  organizationMemberships OrganizationMember[]
+  createdApiKeys ApiKey[] @relation("ApiKeyCreator")
 
   @@map("users")
 }
@@ -110,6 +112,7 @@ model Analysis {
   id             String    @id @default(uuid()) @db.Uuid
   userId         String    @map("user_id") @db.Uuid
   teamId         String?   @map("team_id") @db.Uuid
+  organizationId String?   @map("organization_id") @db.Uuid
   title          String
   description    String?
   videoFilePath  String?   @map("video_file_path")
@@ -126,12 +129,14 @@ model Analysis {
   completedAt    DateTime? @map("completed_at")
   user           User      @relation(fields: [userId], references: [id])
   team           Team?     @relation(fields: [teamId], references: [id])
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
   collaborators  AnalysisCollaborator[]
   comments       AnalysisComment[]
   insights       TacticalInsight[]
   predictions    Prediction[]
   shareLinks     AnalysisShareLink[]
 
+  @@index([organizationId])
   @@map("analyses")
 }
 
@@ -464,4 +469,67 @@ model ScraperRun {
 
   @@index([source, startedAt])
   @@map("scraper_runs")
+}
+
+model ExternalEntityMap {
+  id           String   @id @default(uuid()) @db.Uuid
+  source       String
+  externalId   String   @map("external_id")
+  canonicalId  String   @map("canonical_id")
+  entityType   String   @map("entity_type") // player | team | match
+  displayName  String   @map("display_name")
+  normalizedName String @map("normalized_name")
+  metadata     Json?
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@unique([source, externalId, entityType])
+  @@index([normalizedName])
+  @@index([canonicalId])
+  @@map("external_entity_maps")
+}
+
+model Organization {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String
+  slug        String   @unique
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+  members     OrganizationMember[]
+  apiKeys     ApiKey[]
+  analyses    Analysis[]
+
+  @@map("organizations")
+}
+
+model OrganizationMember {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  role           String   @default("member") // owner | admin | member
+  createdAt      DateTime @default(now()) @map("created_at")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, userId])
+  @@index([userId])
+  @@map("organization_members")
+}
+
+model ApiKey {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  name           String
+  keyHash        String    @map("key_hash")
+  keyPrefix      String    @map("key_prefix")
+  createdBy      String?   @map("created_by") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at")
+  revokedAt      DateTime? @map("revoked_at")
+  lastUsedAt     DateTime? @map("last_used_at")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  creator        User?     @relation("ApiKeyCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+
+  @@index([keyHash])
+  @@index([organizationId])
+  @@map("api_keys")
 }

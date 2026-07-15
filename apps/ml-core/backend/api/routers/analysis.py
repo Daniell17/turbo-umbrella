@@ -82,16 +82,16 @@ async def get_analysis_status(analysis_id: str):
 
 @router.get("/analysis/{analysis_id}")
 async def get_analysis_result(analysis_id: str):
-    """Get full analysis results (unified endpoint)"""
-    results = analysis_service.get_results(analysis_id)
-    if results is None: 
+    """Get full analysis results with provenance (unified endpoint)"""
+    payload = analysis_service.get_result_payload(analysis_id)
+    if payload is None:
          # Could be not found OR not ready.
          status = analysis_service.get_status(analysis_id)
          if status:
              raise HTTPException(status_code=400, detail="Analysis not completed yet")
          raise AnalysisNotFoundError(analysis_id)
-    
-    return results
+
+    return payload
 
 @router.get("/analyses")
 async def list_analyses():

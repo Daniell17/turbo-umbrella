@@ -5,8 +5,10 @@ import {
   BadRequestException,
   Logger,
 } from '@nestjs/common';
+import { randomBytes } from 'crypto';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { EmailService } from '../../common/email/email.service';
 
 @Injectable()
 export class CollaborationService {
@@ -15,6 +17,7 @@ export class CollaborationService {
   constructor(
     private prisma: PrismaService,
     private notificationsService: NotificationsService,
+    private emailService: EmailService,
   ) {}
 
   async inviteByEmail(
@@ -43,11 +46,45 @@ export class CollaborationService {
 
     if (user) {
       const collaborator = await this.inviteUser(analysisId, ownerId, user.id, role);
+      const inviteLink = `${process.env.FRONTEND_URL || 'http://localhost:3000'}/analysis/${analysisId}`;
+      const delivery = await this.emailService.send({
+        to: normalizedEmail,
+        subject: `You're invited to collaborate: ${analysis.title}`,
+        text: `You've been invited to collaborate on "${analysis.title}".\n\nOpen: ${inviteLink}\n\nRole: ${role}`,
+      });
       return {
         status: 'invited' as const,
         collaborator,
+        emailSent: delivery.sent,
+        emailDelivery: delivery.provider,
+        inviteLink,
+        inviteUrl: inviteLink,
+        message: delivery.sent
+          ? 'Collaborator notified in-app and by email.'
+          : 'Collaborator notified in-app. Copy the invite link to share manually — email was not sent (configure RESEND_API_KEY or SMTP_URL).',
       };
     }
+
+    const expiresAt = new Date();
+    expiresAt.setDate(expiresAt.getDate() + 30);
+    const token = randomBytes(24).toString('base64url');
+    const shareLink = await this.prisma.analysisShareLink.create({
+      data: {
+        analysisId,
+        token,
+        createdBy: ownerId,
+        expiresAt,
+      },
+    });
+
+    const frontendBase = process.env.FRONTEND_URL || 'http://localhost:3000';
+    const inviteLink = `${frontendBase.replace(/\/$/, '')}/analysis/shared/${shareLink.token}`;
+
+    const delivery = await this.emailService.send({
+      to: normalizedEmail,
+      subject: `You're invited to view: ${analysis.title}`,
+      text: `You've been invited to view "${analysis.title}".\n\nOpen: ${inviteLink}\n\nRole: ${role}`,
+    });
 
     return {
       status: 'pending' as const,
@@ -58,8 +95,14 @@ export class CollaborationService {
       analysisTitle: analysis.title,
       invitedBy: ownerId,
       invitedAt: new Date().toISOString(),
-      message:
-        'No registered user for this email yet. Re-send the invite after they sign up.',
+      emailSent: delivery.sent,
+      emailDelivery: delivery.provider,
+      inviteToken: shareLink.token,
+      inviteLink,
+      inviteUrl: inviteLink,
+      message: delivery.sent
+        ? 'Invite email sent. The recipient can open the link even before registering.'
+        : 'No registered user for this email yet. Copy the invite link and share it manually — email was not sent (configure RESEND_API_KEY or SMTP_URL).',
     };
   }
 

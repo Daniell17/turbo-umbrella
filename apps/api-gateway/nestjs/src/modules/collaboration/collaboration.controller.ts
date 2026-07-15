@@ -48,8 +48,8 @@ export class CollaborationController {
       );
       return {
         message:
-          result.status === 'pending'
-            ? 'Pending invite created for unregistered email'
+          result.emailDelivery === 'none' || result.status === 'pending'
+            ? result.message || 'Invite created — copy the link (email was not sent)'
             : 'Invitation sent successfully',
         data: result,
       };

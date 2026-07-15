@@ -1,11 +1,14 @@
 """
 Simplified Machine Learning Analysis Service for Football Tactical Analysis
-Can use the full analysis pipeline or return mock data.
+Can use the full analysis pipeline or return mock data (dev only, with provenance).
 """
 import logging
+import os
 from typing import Dict, List, Optional, Any
 from datetime import datetime
 import uuid
+
+from backend.api.provenance import build_provenance, require_mock_allowed
 
 logger = logging.getLogger(__name__)
 
@@ -36,17 +39,25 @@ class SimpleMLAnalysisService:
             svc = _get_analysis_service()
             if getattr(svc, "modules_available", False):
                 # Use real pipeline: start analysis and run process_video to completion
-                import os
                 if not os.path.exists(video_path):
                     raise FileNotFoundError(f"Video not found: {video_path}")
                 analysis_id = str(uuid.uuid4())
                 filename = os.path.basename(video_path)
                 await svc.start_analysis(video_path, filename, analysis_id)
                 await svc.process_video(analysis_id, video_path)
-                raw = svc.get_results(analysis_id)
-                summary = svc._storage.get(analysis_id, {}).get("summary", {})
-                return self._results_to_legacy_format(raw or [], summary, video_path, user_id, team_id, analysis_config)
-            # Fallback: mock response
+                payload = svc.get_result_payload(analysis_id)
+                raw = (payload or {}).get("results") or svc.get_results(analysis_id) or []
+                summary = (payload or {}).get("summary") or svc._storage.get(analysis_id, {}).get("summary", {})
+                legacy = self._results_to_legacy_format(
+                    raw, summary, video_path, user_id, team_id, analysis_config, mock=False
+                )
+                if payload:
+                    for key in ("degraded", "mock", "modelVersion", "confidence", "modules_available"):
+                        if key in payload:
+                            legacy[key] = payload[key]
+                return legacy
+            # Fallback: mock response (dev only)
+            require_mock_allowed("SimpleML mock analysis")
             return self._mock_analysis_result(video_path, user_id, team_id, analysis_config)
 
         except Exception as e:
@@ -61,6 +72,8 @@ class SimpleMLAnalysisService:
         user_id: str,
         team_id: Optional[str],
         analysis_config: Dict[str, Any],
+        *,
+        mock: bool = False,
     ) -> Dict[str, Any]:
         """Convert AnalysisService results + summary to the legacy dict format."""
         events_detected = summary.get("events_detected", {})
@@ -87,7 +100,9 @@ class SimpleMLAnalysisService:
             if isinstance(events_detected, dict)
             else len(events_list)
         )
+        provenance = build_provenance(modules_available=not mock, mock=mock)
         return {
+            **provenance,
             "metadata": {
                 "video_path": video_path,
                 "user_id": user_id,
@@ -101,7 +116,7 @@ class SimpleMLAnalysisService:
                 "total_objects": sum(len(getattr(r, "events", [])) for r in results) if results else 0,
                 "players_detected": 22,
                 "ball_detected": True,
-                "confidence_avg": 0.85,
+                "confidence_avg": provenance["confidence"],
             },
             "tracking": {
                 "tracking_accuracy": 0.91,
@@ -123,7 +138,7 @@ class SimpleMLAnalysisService:
             "tactical_analysis": {
                 "tactical_style": "possession_based",
                 "possession_percentage": (
-                    int(avg_pos.get("ball_attraction", 0.5) * 100
+                    int(avg_pos.get("ball_attraction", 0.5) * 100)
                     if isinstance(avg_pos.get("ball_attraction"), (int, float))
                     else 65
                 ),
@@ -183,7 +198,9 @@ class SimpleMLAnalysisService:
         analysis_config: Dict[str, Any],
     ) -> Dict[str, Any]:
         """Return mock analysis result for fallback when pipeline unavailable."""
+        provenance = build_provenance(modules_available=False, mock=True, confidence=0.15)
         return {
+            **provenance,
             "metadata": {
                 "video_path": video_path,
                 "user_id": user_id,
@@ -192,90 +209,63 @@ class SimpleMLAnalysisService:
                 "completed_at": datetime.utcnow().isoformat(),
                 "processing_time": 2.0,
                 "config": analysis_config,
+                **provenance,
             },
             "detection": {
-                "total_objects": 22,
-                "players_detected": 22,
-                "ball_detected": True,
-                "confidence_avg": 0.87,
+                "total_objects": 0,
+                "players_detected": 0,
+                "ball_detected": False,
+                "confidence_avg": 0.0,
             },
             "tracking": {
-                "tracking_accuracy": 0.91,
-                "player_tracks": 22,
+                "tracking_accuracy": 0.0,
+                "player_tracks": 0,
                 "tracking_method": analysis_config.get("tracking_method", "kalman"),
             },
             "field_analysis": {
-                "field_detected": True,
-                "field_confidence": 0.94,
+                "field_detected": False,
+                "field_confidence": 0.0,
                 "dimensions": {"length": 105, "width": 68},
             },
             "formation_analysis": {
-                "primary_formation": "4-3-3",
-                "confidence": 0.85,
-                "usage_percentage": 68,
-                "effectiveness": 0.72,
-                "formation_changes": 3,
+                "primary_formation": "unknown",
+                "confidence": 0.0,
+                "usage_percentage": 0,
+                "effectiveness": 0.0,
+                "formation_changes": 0,
             },
             "tactical_analysis": {
-                "tactical_style": "possession_based",
-                "possession_percentage": 65,
-                "pass_accuracy": 87,
-                "pressing_intensity": 0.6,
+                "tactical_style": "unavailable",
+                "possession_percentage": 0,
+                "pass_accuracy": 0,
+                "pressing_intensity": 0.0,
                 "performance_metrics": {
-                    "attacking_efficiency": 0.78,
-                    "defensive_solidity": 0.82,
-                    "transition_speed": 0.71,
+                    "attacking_efficiency": 0.0,
+                    "defensive_solidity": 0.0,
+                    "transition_speed": 0.0,
                 },
             },
             "tactical_dna": {
-                "tactical_style": "possession_based_attacking",
-                "confidence": 0.78,
-                "key_characteristics": [
-                    "High possession percentage",
-                    "Quick passing in midfield",
-                    "Pressing in opponent's half",
-                ],
+                "tactical_style": "unavailable",
+                "confidence": 0.0,
+                "key_characteristics": [],
             },
-            "events": [
-                {
-                    "type": "goal",
-                    "timestamp": "00:15:30",
-                    "description": "Goal scored from counter-attack",
-                    "importance": 0.9,
-                    "coordinates": {"x": 85, "y": 45},
-                    "player": "Forward #9",
-                },
-                {
-                    "type": "shot",
-                    "timestamp": "00:28:45",
-                    "description": "Shot on target from outside box",
-                    "importance": 0.7,
-                    "coordinates": {"x": 75, "y": 30},
-                    "player": "Midfielder #8",
-                },
-            ],
+            "events": [],
             "insights": [
                 {
-                    "type": "formation",
-                    "title": "Primary Formation",
-                    "description": "Team primarily uses 4-3-3 formation",
-                    "confidence": 0.85,
-                    "data": {"formation": "4-3-3", "usage_percentage": 68, "effectiveness": 0.72},
-                },
-                {
-                    "type": "tactical_style",
-                    "title": "Tactical Style",
-                    "description": "Team demonstrates possession-based attacking style",
-                    "confidence": 0.78,
-                    "data": {"possession_percentage": 65, "pass_accuracy": 87, "pressing_intensity": 0.6},
+                    "type": "system",
+                    "title": "Degraded analysis",
+                    "description": "ML modules unavailable; this is a mock/degraded result.",
+                    "confidence": 0.0,
+                    "data": {"mock": True, "degraded": True},
                 },
             ],
             "summary": {
-                "total_insights": 2,
-                "total_events": 2,
-                "key_findings": ["Primary Formation", "Tactical Style"],
-                "formation_summary": "Team primarily uses 4-3-3 formation",
-                "tactical_summary": "Team demonstrates possession-based attacking style",
+                "total_insights": 1,
+                "total_events": 0,
+                "key_findings": ["Degraded analysis"],
+                "formation_summary": "Unavailable in mock mode",
+                "tactical_summary": "ML modules unavailable",
             },
         }
 

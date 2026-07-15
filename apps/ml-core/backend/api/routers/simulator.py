@@ -7,7 +7,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/simulator", tags=["simulator"])
 
-_simulation_store: Dict[str, Dict[str, Any]] = {}
+from backend.api import sim_store
 
 
 def _run_simulation(params: Dict[str, Any]) -> Dict[str, Any]:
@@ -56,19 +56,57 @@ async def get_simulator_status():
         "description": "Tactical What-If Simulation Engine",
         "version": "2.0.0",
         "capabilities": ["what_if", "scenario_comparison", "formation_analysis"],
+        "store_backend": sim_store.backend_label(),
+        "persistence": True,
+        "engines": ["tactical_evolution", "heuristic"],
+        "default_fallback": "heuristic",
     }
 
 
 @router.post("/scenarios")
 async def create_scenario(data: dict):
     scenario_id = str(uuid.uuid4())
-    _simulation_store[scenario_id] = {"id": scenario_id, "params": data, "status": "created"}
-    return {"scenario_id": scenario_id, "message": "Scenario created", "params": data}
+    sim_store.set_item(scenario_id, {
+        "id": scenario_id,
+        "kind": "scenario",
+        "params": data,
+        "status": "created",
+    })
+    return {"scenario_id": scenario_id, "message": "Scenario created", "params": data, "persisted": True}
 
 
 @router.get("/scenarios")
 async def list_scenarios():
-    return {"scenarios": list(_simulation_store.values())}
+    scenarios = sim_store.list_by_kind("scenario")
+    return {"scenarios": scenarios, "store_backend": sim_store.backend_label()}
+
+
+@router.get("/scenarios/{scenario_id}")
+async def get_scenario(scenario_id: str):
+    item = sim_store.get_item(scenario_id)
+    if not item or item.get("kind") != "scenario":
+        raise HTTPException(status_code=404, detail="Scenario not found")
+    return item
+
+
+@router.put("/scenarios/{scenario_id}")
+async def update_scenario(scenario_id: str, updates: dict):
+    item = sim_store.get_item(scenario_id)
+    if not item or item.get("kind") != "scenario":
+        raise HTTPException(status_code=404, detail="Scenario not found")
+    params = {**(item.get("params") or {}), **(updates.get("params") or updates)}
+    item = {**item, "params": params, "status": "updated"}
+    sim_store.set_item(scenario_id, item)
+    return item
+
+
+@router.delete("/scenarios/{scenario_id}")
+async def delete_scenario(scenario_id: str):
+    item = sim_store.get_item(scenario_id)
+    if not item or item.get("kind") != "scenario":
+        raise HTTPException(status_code=404, detail="Scenario not found")
+    sim_store.delete_item(scenario_id)
+    return {"message": "Scenario deleted", "scenario_id": scenario_id}
 
 
 @router.post("/simulate")
@@ -83,23 +121,39 @@ async def simulate_match(data: dict):
             away_formation=data.get("opponent_formation", "4-4-2"),
             tactical_params=data,
         )
-        _simulation_store[sim_id] = {"id": sim_id, "params": data, "result": result, "status": "completed"}
-        return {"simulation_id": sim_id, "status": "completed", **result}
+        sim_store.set_item(sim_id, {
+            "id": sim_id,
+            "kind": "simulation",
+            "params": data,
+            "result": result,
+            "status": "completed",
+            "engine": "tactical_evolution",
+        })
+        return {"simulation_id": sim_id, "status": "completed", "engine": "tactical_evolution", **result}
     except Exception:
         result = _run_simulation(data)
-        _simulation_store[sim_id] = {"id": sim_id, "params": data, "result": result, "status": "completed"}
+        sim_store.set_item(sim_id, {
+            "id": sim_id,
+            "kind": "simulation",
+            "params": data,
+            "result": result,
+            "status": "completed",
+            "engine": "heuristic",
+        })
         return {
             "simulation_id": sim_id,
             "status": "completed",
+            "engine": "heuristic",
             **result,
         }
 
 
 @router.get("/results/{simulation_id}")
 async def get_simulation_results(simulation_id: str):
-    if simulation_id not in _simulation_store:
+    item = sim_store.get_item(simulation_id)
+    if not item:
         raise HTTPException(status_code=404, detail="Simulation not found")
-    return _simulation_store[simulation_id]
+    return item
 
 
 @router.post("/run")
@@ -120,7 +174,10 @@ async def what_if_analysis(data: dict):
     def _delta(key: str) -> float:
         return round(proposed_result.get(key, 0) - baseline_result.get(key, 0), 3)
 
-    return {
+    analysis_id = str(uuid.uuid4())
+    payload = {
+        "analysis_id": analysis_id,
+        "kind": "what_if",
         "status": "completed",
         "baseline": baseline_result,
         "proposed": proposed_result,
@@ -137,3 +194,97 @@ async def what_if_analysis(data: dict):
             else "Higher risk profile — review proposed changes"
         ),
     }
+    sim_store.set_item(analysis_id, payload)
+    return {**payload, "engine": "heuristic"}
+
+
+@router.get("/what-if/{analysis_id}")
+async def get_what_if(analysis_id: str):
+    item = sim_store.get_item(analysis_id)
+    if not item or item.get("kind") != "what_if":
+        raise HTTPException(status_code=404, detail="What-if analysis not found")
+    return item
+
+
+_TEMPLATES = [
+    {
+        "id": "high-press-433",
+        "name": "High press 4-3-3",
+        "description": "Aggressive press with a high defensive line.",
+        "params": {
+            "formation": "4-3-3",
+            "defensive_line_height": 0.75,
+            "press_intensity": 0.85,
+        },
+    },
+    {
+        "id": "low-block-541",
+        "name": "Low block 5-4-1",
+        "description": "Compact deep block, absorb and counter.",
+        "params": {
+            "formation": "5-4-1",
+            "defensive_line_height": 0.25,
+            "press_intensity": 0.35,
+        },
+    },
+    {
+        "id": "balanced-442",
+        "name": "Balanced 4-4-2",
+        "description": "Mid-block balance between press and cover.",
+        "params": {
+            "formation": "4-4-2",
+            "defensive_line_height": 0.5,
+            "press_intensity": 0.55,
+        },
+    },
+]
+
+
+@router.get("/templates")
+async def list_templates():
+    return {"templates": _TEMPLATES}
+
+
+@router.get("/templates/{template_id}")
+async def get_template(template_id: str):
+    for tpl in _TEMPLATES:
+        if tpl["id"] == template_id:
+            return tpl
+    raise HTTPException(status_code=404, detail="Template not found")
+
+
+@router.post("/compare")
+async def compare_scenarios(data: dict):
+    scenario_ids = data.get("scenario_ids") or data.get("ids") or []
+    scenarios = data.get("scenarios") or []
+    results = []
+
+    for sid in scenario_ids:
+        item = sim_store.get_item(sid)
+        params = (item or {}).get("params") or {}
+        results.append({"scenario_id": sid, "params": params, "result": _run_simulation(params)})
+
+    for idx, scenario in enumerate(scenarios):
+        params = scenario.get("params") if isinstance(scenario, dict) else {}
+        if not isinstance(params, dict):
+            params = scenario if isinstance(scenario, dict) else {}
+        results.append({"index": idx, "params": params, "result": _run_simulation(params)})
+
+    comparison_id = str(uuid.uuid4())
+    payload = {
+        "comparison_id": comparison_id,
+        "kind": "comparison",
+        "status": "completed",
+        "results": results,
+        "summary": f"Compared {len(results)} scenario(s)",
+    }
+    sim_store.set_item(comparison_id, payload)
+    return payload
+
+
+@router.get("/compare/{comparison_id}")
+async def get_comparison(comparison_id: str):
+    item = sim_store.get_item(comparison_id)
+    if not item or item.get("kind") != "comparison":
+        raise HTTPException(status_code=404, detail="Comparison not found")
+    return item

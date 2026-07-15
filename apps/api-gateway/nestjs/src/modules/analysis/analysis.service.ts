@@ -26,6 +26,7 @@ import { randomBytes } from 'crypto';
 import FormData from 'form-data';
 import { AnalysisGateway } from '../websocket/analysis.gateway';
 import { AnalysisMarkersService } from './analysis-markers.service';
+import { StorageService } from '../../common/storage/storage.service';
 
 @Injectable()
 export class AnalysisService {
@@ -38,6 +39,7 @@ export class AnalysisService {
     private configService: ConfigService,
     private readonly analysisGateway: AnalysisGateway,
     private readonly markersService: AnalysisMarkersService,
+    private readonly storage: StorageService,
   ) {
     this.uploadDir = this.configService.get<string>('upload.uploadDir') || './uploads';
     this.ensureUploadDir();
@@ -77,14 +79,32 @@ export class AnalysisService {
     if (videoFile) {
       const fileExtension = path.extname(videoFile.originalname);
       const fileName = `${Date.now()}-${Math.random().toString(36).substring(7)}${fileExtension}`;
-      videoFilePath = path.join(this.uploadDir, fileName);
 
       try {
-        await fs.writeFile(videoFilePath, videoFile.buffer);
-        this.logger.log(`Video file saved: ${videoFilePath}`);
+        const stored = await this.storage.upload(videoFile.buffer, {
+          key: path.join('analysis-videos', fileName),
+          contentType: videoFile.mimetype,
+          folder: 'analysis-videos',
+        });
+        videoFilePath = stored.path;
+        this.logger.log(`Video file saved via StorageService: ${videoFilePath}`);
       } catch (error) {
         this.logger.error(`Failed to save video file: ${error.message}`);
         throw new BadRequestException('Failed to save video file');
+      }
+    }
+
+    if (createAnalysisDto.organizationId) {
+      const membership = await this.prisma.organizationMember.findUnique({
+        where: {
+          organizationId_userId: {
+            organizationId: createAnalysisDto.organizationId,
+            userId,
+          },
+        },
+      });
+      if (!membership) {
+        throw new ForbiddenException('Not a member of the specified organization');
       }
     }
 
@@ -94,6 +114,7 @@ export class AnalysisService {
         description: createAnalysisDto.description,
         userId,
         teamId: createAnalysisDto.teamId,
+        organizationId: createAnalysisDto.organizationId || null,
         videoFilePath,
         status: AnalysisStatus.PENDING,
         progress: 0,
@@ -116,6 +137,13 @@ export class AnalysisService {
             name: true,
             league: true,
             country: true,
+          },
+        },
+        organization: {
+          select: {
+            id: true,
+            name: true,
+            slug: true,
           },
         },
       },
@@ -177,9 +205,13 @@ export class AnalysisService {
         'Sending video to ML service',
       );
 
-      const responseData = await this.python.postFormData('/analyze', formData, {
+      // /analyze returns 202 quickly; durable client status lives on Prisma Analysis.
+      // Python still keeps mid-job progress in process memory — we poll and mirror it here.
+      await this.python.postFormData('/analyze', formData, {
         timeout: this.python.getAnalysisTimeout(),
       });
+
+      const responseData = await this.pollPythonAnalysisUntilDone(analysisId);
 
       this.emitProgress(
         analysisId,
@@ -201,11 +233,120 @@ export class AnalysisService {
     }
   }
 
+  /**
+   * Poll ML /analysis/:id/status and mirror progress onto Prisma.
+   * Limitation: fine-grained progress still originates from Python in-memory job state
+   * until complete; Prisma is the durable source of truth for Nest/frontend clients.
+   */
+  private async pollPythonAnalysisUntilDone(analysisId: string): Promise<Record<string, unknown>> {
+    const deadline = Date.now() + this.python.getAnalysisTimeout();
+    const pollMs = 2000;
+
+    while (Date.now() < deadline) {
+      let statusPayload: {
+        status?: string;
+        progress?: number;
+        error?: string;
+      } = {};
+      try {
+        statusPayload = await this.python.get(`/analysis/${analysisId}/status`);
+      } catch {
+        // Status endpoint may 404 briefly after enqueue
+      }
+
+      const status = String(statusPayload.status ?? '').toLowerCase();
+      const progress = Math.min(
+        99,
+        Math.max(10, Number(statusPayload.progress ?? 50)),
+      );
+
+      if (status === 'failed') {
+        throw new Error(statusPayload.error || 'ML analysis failed');
+      }
+
+      if (status === 'completed') {
+        const results = await this.python.get<Record<string, unknown>>(
+          `/analysis/${analysisId}`,
+        );
+        return results ?? {};
+      }
+
+      if (status === 'processing' || status === 'queued') {
+        await this.prisma.analysis.update({
+          where: { id: analysisId },
+          data: { status: AnalysisStatus.PROCESSING, progress },
+        });
+        this.emitProgress(
+          analysisId,
+          AnalysisStatus.PROCESSING,
+          progress,
+          'processing',
+          `ML progress ${progress}%`,
+        );
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, pollMs));
+    }
+
+    throw new Error('Timed out waiting for ML analysis to complete');
+  }
+
+  private extractProvenance(responseData: Record<string, unknown>): Record<string, string | number | boolean | object | null> {
+    const meta =
+      (responseData.analysisMetadata as Record<string, unknown> | undefined) ||
+      (responseData.analysis_metadata as Record<string, unknown> | undefined) ||
+      (responseData.metadata as Record<string, unknown> | undefined) ||
+      {};
+    const modulesAvailable =
+      responseData.modules_available ??
+      meta.modules_available ??
+      responseData.modulesAvailable;
+
+    const processingTime =
+      responseData.processing_time ??
+      responseData.processingTime ??
+      meta.processing_time ??
+      meta.processingTime;
+    const modelVersion =
+      responseData.modelVersion ??
+      responseData.model_version ??
+      meta.modelVersion ??
+      meta.model_version;
+    const confidence = responseData.confidence ?? meta.confidence;
+
+    return {
+      processingTime:
+        typeof processingTime === 'number' || typeof processingTime === 'string'
+          ? processingTime
+          : null,
+      modelVersion: typeof modelVersion === 'string' ? modelVersion : null,
+      confidence: typeof confidence === 'number' ? confidence : null,
+      degraded: Boolean(
+        responseData.degraded ??
+          responseData.degraded_mode ??
+          meta.degraded ??
+          meta.degraded_mode,
+      ),
+      mock: Boolean(responseData.mock ?? meta.mock),
+      modules_available:
+        modulesAvailable && typeof modulesAvailable === 'object'
+          ? (modulesAvailable as object)
+          : {},
+      timestamp: new Date().toISOString(),
+    };
+  }
+
   private async handleAnalysisResponse(analysisId: string, responseData: any) {
     try {
       const results = responseData.results || responseData;
       const insights = responseData.insights || [];
       const thumbnailPath = await this.resolveThumbnailPath(analysisId, responseData, insights);
+      const provenance = this.extractProvenance(
+        (responseData && typeof responseData === 'object' ? responseData : {}) as Record<
+          string,
+          unknown
+        >,
+      );
 
       await this.prisma.$transaction(async (tx) => {
         await tx.analysis.update({
@@ -215,11 +356,7 @@ export class AnalysisService {
             progress: 100,
             results: results,
             thumbnailPath,
-            analysisMetadata: {
-              processingTime: responseData.processing_time,
-              modelVersion: responseData.model_version,
-              timestamp: new Date().toISOString(),
-            },
+            analysisMetadata: provenance,
             completedAt: new Date(),
           },
         });
@@ -247,6 +384,9 @@ export class AnalysisService {
       this.analysisGateway.emitAnalysisCompleted(analysisId, {
         progress: 100,
         thumbnailPath,
+        degraded: provenance.degraded,
+        mock: provenance.mock,
+        modelVersion: provenance.modelVersion,
       });
       this.logger.log(`Analysis ${analysisId} completed successfully`);
     } catch (error) {
@@ -631,6 +771,14 @@ export class AnalysisService {
         OR: [
           { userId },
           { isPublic: true },
+          {
+            collaborators: {
+              some: {
+                userId,
+                status: 'accepted',
+              },
+            },
+          },
         ],
       },
       include: {
@@ -677,9 +825,16 @@ export class AnalysisService {
       throw new NotFoundException('Analysis not found');
     }
 
+    const meta = (analysis.analysisMetadata ?? {}) as Record<string, unknown>;
     return {
       ...analysis,
       tags: this.normalizeTags(analysis.tags),
+      // Provenance flattened for clients (also kept under analysisMetadata)
+      modelVersion: meta.modelVersion ?? meta.model_version ?? null,
+      confidence: meta.confidence ?? null,
+      degraded: Boolean(meta.degraded ?? meta.degraded_mode),
+      mock: Boolean(meta.mock),
+      modules_available: meta.modules_available ?? meta.modulesAvailable ?? {},
     };
   }
 
@@ -901,8 +1056,23 @@ export class AnalysisService {
   }
 
   async getStatus(id: string, userId: string) {
+    // Durable status is Prisma Analysis — not Python in-memory job store.
     const analysis = await this.prisma.analysis.findFirst({
-      where: { id, userId },
+      where: {
+        id,
+        OR: [
+          { userId },
+          { isPublic: true },
+          {
+            collaborators: {
+              some: {
+                userId,
+                status: 'accepted',
+              },
+            },
+          },
+        ],
+      },
       select: {
         id: true,
         status: true,
@@ -910,6 +1080,7 @@ export class AnalysisService {
         createdAt: true,
         updatedAt: true,
         completedAt: true,
+        analysisMetadata: true,
       },
     });
 
@@ -917,7 +1088,15 @@ export class AnalysisService {
       throw new NotFoundException('Analysis not found');
     }
 
-    return analysis;
+    const meta = (analysis.analysisMetadata ?? {}) as Record<string, unknown>;
+    const { analysisMetadata: _meta, ...rest } = analysis;
+    return {
+      ...rest,
+      degraded: Boolean(meta.degraded ?? meta.degraded_mode),
+      mock: Boolean(meta.mock),
+      modelVersion: meta.modelVersion ?? meta.model_version ?? null,
+      confidence: meta.confidence ?? null,
+    };
   }
 
   async pollStatus(id: string, userId: string) {

@@ -339,10 +339,37 @@ export class IngestionOrchestratorService {
   }
 
   async getStatus() {
+    const footballDataApiKey = Boolean(
+      this.configService.get<string>('footballData.apiKey')?.trim(),
+    );
+    const qstashToken = Boolean(this.configService.get<string>('qstash.token')?.trim());
+    const callbackBase = this.configService.get<string>('qstash.callbackBaseUrl') || '';
+    const callbackUrlReachable =
+      Boolean(callbackBase) && !/localhost|127\.0\.0\.1|0\.0\.0\.0/i.test(callbackBase);
+    const scheduleOnBoot = this.configService.get<boolean>('qstash.scheduleOnBoot') !== false;
+    const defaultCron =
+      this.configService.get<string>('ingestion.defaultCron') ||
+      this.configService.get<string>('qstash.defaultCron') ||
+      '0 4 * * *';
+
     return {
       enabled: this.isEnabled(),
       sources: this.listSources(),
       recentRuns: await this.scraperRuns.listRecent(10),
+      ingestReadiness: {
+        footballDataApiKey,
+        qstashToken,
+        callbackUrlReachable,
+        callbackBaseUrl: callbackBase || null,
+        scheduleOnBoot,
+        defaultCron,
+        readyForDailyRemote: footballDataApiKey && qstashToken && callbackUrlReachable,
+        localHint: !footballDataApiKey
+          ? 'Set FOOTBALL_DATA_API_KEY in Nest .env, restart, then Sync football-data.'
+          : !callbackUrlReachable
+            ? 'QStash daily cron needs PUBLIC_API_URL (public HTTPS). Locally use Sync now → football-data.'
+            : null,
+      },
     };
   }
 }

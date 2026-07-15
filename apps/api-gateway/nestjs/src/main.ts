@@ -3,13 +3,17 @@ import { Logger, ValidationPipe } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
 import helmet from 'helmet';
+import { randomUUID } from 'crypto';
 import { AppModule } from './app.module';
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
 import { TransformInterceptor } from './common/interceptors/transform.interceptor';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { PrismaService } from './common/prisma/prisma.service';
+import { initSentry } from './common/observability/sentry';
 
 async function bootstrap() {
+  await initSentry();
+
   const app = await NestFactory.create(AppModule, { rawBody: true });
   const configService = app.get(ConfigService);
   const logger = new Logger('Bootstrap');
@@ -18,6 +22,20 @@ async function bootstrap() {
 
   const prismaService = app.get(PrismaService);
   await prismaService.enableShutdownHooks(app);
+
+  // Request correlation — ensure every request has X-Request-Id early
+  app.use((req: any, res: any, next: () => void) => {
+    const incoming = req.headers['x-request-id'];
+    const requestId =
+      (typeof incoming === 'string' && incoming.length > 0
+        ? incoming
+        : Array.isArray(incoming) && incoming[0]
+          ? incoming[0]
+          : null) ?? randomUUID();
+    req.requestId = requestId;
+    res.setHeader('X-Request-Id', requestId);
+    next();
+  });
 
   const shutdown = async (signal: string) => {
     logger.log(`${signal} received — closing HTTP server and connections`);

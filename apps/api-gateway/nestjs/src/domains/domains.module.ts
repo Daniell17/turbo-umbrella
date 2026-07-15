@@ -22,6 +22,7 @@ import { CollaborationModule } from '../modules/collaboration/collaboration.modu
 import { WebSocketModule } from '../modules/websocket/websocket.module';
 import { QStashModule } from '../modules/qstash/qstash.module';
 import { UsersModule } from '../modules/users/users.module';
+import { OrganizationsModule } from '../modules/organizations/organizations.module';
 
 @Module({
   imports: [
@@ -48,6 +49,7 @@ import { UsersModule } from '../modules/users/users.module';
     WebSocketModule,
     QStashModule,
     UsersModule,
+    OrganizationsModule,
   ],
   exports: [
     AuthModule,
@@ -57,6 +59,7 @@ import { UsersModule } from '../modules/users/users.module';
     StatsWarehouseModule,
     IngestionModule,
     RecruitmentModule,
+    OrganizationsModule,
   ],
 })
 export class DomainsModule {}
