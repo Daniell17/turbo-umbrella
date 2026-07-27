@@ -95,7 +95,7 @@ export class AnalysisGateway implements OnGatewayConnection, OnGatewayDisconnect
   }
 
   onApplicationShutdown() {
-    if (this.server) {
+    if (this.server && typeof this.server.close === 'function') {
       this.server.close();
       this.logger.log('WebSocket server closed');
     }

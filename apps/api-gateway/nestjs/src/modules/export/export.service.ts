@@ -14,7 +14,7 @@ import {
   ExportStatus,
   BulkExportFormat,
 } from './dto/export.dto';
-import { ZipArchive } from 'archiver';
+import archiver from 'archiver';
 import { Response } from 'express';
 import * as fs from 'fs/promises';
 import * as fsSync from 'fs';
@@ -694,7 +694,7 @@ export class ExportService {
           `attachment; filename=analyses-${timestamp}.zip`,
         );
 
-        const archive = new ZipArchive({ zlib: { level: 9 } });
+        const archive = archiver('zip', { zlib: { level: 9 } });
         archive.on('error', (error) => {
           throw new BadRequestException(`Failed to create zip archive: ${error.message}`);
         });

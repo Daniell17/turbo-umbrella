@@ -18,7 +18,8 @@ describe('Gateway smoke (e2e)', () => {
       .get('/health')
       .expect(200)
       .expect((res) => {
-        expect(res.body).toHaveProperty('status');
+        expect(res.body).toHaveProperty('data');
+        expect(res.body.data).toHaveProperty('status');
         expect(res.body).toHaveProperty('timestamp');
       });
   });
