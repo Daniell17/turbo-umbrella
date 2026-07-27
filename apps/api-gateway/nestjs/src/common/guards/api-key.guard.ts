@@ -7,8 +7,9 @@ import {
 import { OrganizationsService } from '../../modules/organizations/organizations.service';
 
 /**
- * Stub guard: authenticates via `X-API-Key` header with SHA-256 hash compare.
- * Does not replace JwtAuthGuard — compose on routes that should accept API keys.
+ * Authenticates via `X-API-Key` header with SHA-256 hash compare.
+ * Use on routes that accept org API keys (e.g. GET /organizations/me).
+ * Does not replace JwtAuthGuard — compose per-route.
  */
 @Injectable()
 export class ApiKeyGuard implements CanActivate {

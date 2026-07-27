@@ -11,14 +11,34 @@ import {
   Request,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiHeader, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/auth.guards';
+import { ApiKeyGuard } from '../../common/guards/api-key.guard';
 import { OrganizationsService } from './organizations.service';
 import {
   CreateApiKeyDto,
   CreateOrganizationDto,
   InviteMemberDto,
 } from './dto/organization.dto';
+
+/** Public API-key probe so Workspace-created keys can authenticate something. */
+@ApiTags('Organizations')
+@Controller('organizations')
+export class OrganizationsApiKeyController {
+  constructor(private readonly organizationsService: OrganizationsService) {}
+
+  @Get('me')
+  @UseGuards(ApiKeyGuard)
+  @ApiHeader({ name: 'X-API-Key', required: true })
+  @ApiOperation({ summary: 'Resolve organization from X-API-Key (no JWT)' })
+  async me(@Request() req) {
+    return {
+      organizationId: req.organizationId,
+      organization: req.apiKey?.organization ?? null,
+      keyId: req.apiKey?.apiKeyId ?? null,
+    };
+  }
+}
 
 @ApiTags('Organizations')
 @Controller('organizations')

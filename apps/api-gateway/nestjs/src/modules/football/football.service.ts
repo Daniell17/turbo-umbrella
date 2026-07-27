@@ -355,7 +355,8 @@ export class FootballService {
     return events;
   }
 
-  /** Derive simple team stats from goals/events when FD doesn't expose a stats block */
+  /** Derive simple team stats from goals/bookings when FD doesn't expose a stats block.
+   *  Marked synthetic so the FE can label them honestly (not possession/shots). */
   private buildStatistics(m: any, home: any, away: any) {
     const goals = Array.isArray(m?.goals) ? m.goals : [];
     const bookings = Array.isArray(m?.bookings) ? m.bookings : [];
@@ -383,8 +384,8 @@ export class FootballService {
         { type: 'Goals', value: goalsFor ?? 0 },
         { type: 'Yellow Cards', value: yellow },
         { type: 'Red Cards', value: red },
-        { type: 'Goal Attempts', value: goalsFor ?? 0 },
       ],
+      synthetic: true,
     });
 
     return [
@@ -443,6 +444,18 @@ export class FootballService {
             },
             halftime: score.halfTime
               ? { home: score.halfTime.home ?? 0, away: score.halfTime.away ?? 0 }
+              : undefined,
+            extratime: score.extraTime
+              ? {
+                  home: score.extraTime.home ?? null,
+                  away: score.extraTime.away ?? null,
+                }
+              : undefined,
+            penalty: score.penalties
+              ? {
+                  home: score.penalties.home ?? null,
+                  away: score.penalties.away ?? null,
+                }
               : undefined,
           }
         : undefined,
