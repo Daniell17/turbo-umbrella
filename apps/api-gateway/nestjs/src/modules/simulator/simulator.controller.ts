@@ -134,8 +134,8 @@ export class SimulatorController {
 
   @Get('advice/:matchId')
   @ApiOperation({ summary: 'Get current tactical advice' })
-  async getAdvice(@Param('matchId') matchId: string) {
-    return this.simulatorService.getAdviceSession(matchId);
+  async getAdvice(@Param('matchId') matchId: string, @Request() req) {
+    return this.simulatorService.getAdviceSession(matchId, req.user?.id);
   }
 
   @Put('advice/:matchId')
@@ -143,14 +143,19 @@ export class SimulatorController {
   async updateAdvice(
     @Param('matchId') matchId: string,
     @Body() body: { context?: Record<string, unknown> },
+    @Request() req,
   ) {
-    return this.simulatorService.updateAdviceSession(matchId, body.context ?? {});
+    return this.simulatorService.updateAdviceSession(
+      matchId,
+      body.context ?? {},
+      req.user?.id,
+    );
   }
 
   @Delete('advice/:matchId')
   @ApiOperation({ summary: 'End tactical advice session' })
-  async endAdvice(@Param('matchId') matchId: string) {
-    return this.simulatorService.endAdviceSession(matchId);
+  async endAdvice(@Param('matchId') matchId: string, @Request() req) {
+    return this.simulatorService.endAdviceSession(matchId, req.user?.id);
   }
 
   @Get('templates')

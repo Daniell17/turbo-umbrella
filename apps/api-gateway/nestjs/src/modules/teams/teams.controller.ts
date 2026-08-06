@@ -151,9 +151,9 @@ export class TeamsController {
   @ApiOperation({ summary: 'Get team analytics dashboard (Auth Required)' })
   @ApiResponse({ status: 200, description: 'Analytics dashboard retrieved successfully' })
   @ApiResponse({ status: 404, description: 'Team not found' })
-  async getAnalyticsDashboard(@Param('id', ParseUUIDPipe) id: string) {
+  async getAnalyticsDashboard(@Param('id', ParseUUIDPipe) id: string, @Request() req) {
     return {
-      data: await this.teamsService.getAnalyticsDashboard(id),
+      data: await this.teamsService.getAnalyticsDashboard(id, req.user.id, req.user.role),
     };
   }
 

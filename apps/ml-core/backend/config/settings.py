@@ -19,7 +19,7 @@ API_RELOAD = os.getenv("API_RELOAD", "true").lower() == "true"
 # CORS Configuration
 CORS_ORIGINS = os.getenv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000,http://localhost:3002,http://127.0.0.1:3002").split(",")
 
-# Service mesh token (optional in local; required when set)
+# Service mesh token (required in production; optional in local when unset)
 ML_SERVICE_TOKEN = os.getenv("ML_SERVICE_TOKEN", os.getenv("PYTHON_SERVICE_TOKEN", ""))
 
 # Redis Configuration

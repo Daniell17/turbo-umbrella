@@ -1,9 +1,10 @@
-import { Controller, Get, Param, Query, Res, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, Query, Request, Res, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Response } from 'express';
 import { JwtAuthGuard } from '../auth/guards/auth.guards';
 import { MlProxyService } from '../ml-proxy/ml-proxy.service';
 import { AnalysisMarkersService } from './analysis-markers.service';
+import { AnalysisService } from './analysis.service';
 
 @ApiTags('Analysis Results')
 @Controller('analyses/:analysisId/results')
@@ -13,13 +14,19 @@ export class AnalysisResultsController {
   constructor(
     private readonly ml: MlProxyService,
     private readonly markers: AnalysisMarkersService,
+    private readonly analysisService: AnalysisService,
   ) {}
+
+  private async ensureAccess(analysisId: string, userId: string) {
+    await this.analysisService.assertAnalysisAccess(analysisId, userId);
+  }
 
   @Get('overview')
   @ApiOperation({
     summary: 'Analysis overview with summary metrics and video insight markers',
   })
-  getOverview(@Param('analysisId') analysisId: string) {
+  async getOverview(@Param('analysisId') analysisId: string, @Request() req) {
+    await this.ensureAccess(analysisId, req.user.id);
     return this.markers.getOverview(analysisId);
   }
 
@@ -29,9 +36,12 @@ export class AnalysisResultsController {
   @ApiResponse({ status: 200, description: 'CSV download' })
   async exportOverview(
     @Param('analysisId') analysisId: string,
+    @Request() req,
     @Query('format') format: string = 'csv',
     @Res() res: Response,
   ) {
+    await this.ensureAccess(analysisId, req.user.id);
+
     if (format !== 'csv') {
       res.status(400).json({ message: 'Only format=csv is supported' });
       return;
@@ -47,67 +57,80 @@ export class AnalysisResultsController {
   }
 
   @Get('status')
-  getStatus(@Param('analysisId') analysisId: string) {
+  async getStatus(@Param('analysisId') analysisId: string, @Request() req) {
+    await this.ensureAccess(analysisId, req.user.id);
     return this.ml.get(`/analysis/${analysisId}/status`);
   }
 
   @Get()
-  getAnalysis(@Param('analysisId') analysisId: string) {
+  async getAnalysis(@Param('analysisId') analysisId: string, @Request() req) {
+    await this.ensureAccess(analysisId, req.user.id);
     return this.ml.get(`/analysis/${analysisId}`);
   }
 
   @Get('basic-analysis')
-  getBasicAnalysis(@Param('analysisId') analysisId: string) {
+  async getBasicAnalysis(@Param('analysisId') analysisId: string, @Request() req) {
+    await this.ensureAccess(analysisId, req.user.id);
     return this.ml.get(`/analysis/${analysisId}/basic-analysis`);
   }
 
   @Get('simple')
-  getSimple(@Param('analysisId') analysisId: string) {
+  async getSimple(@Param('analysisId') analysisId: string, @Request() req) {
+    await this.ensureAccess(analysisId, req.user.id);
     return this.ml.get(`/analysis/${analysisId}/simple`);
   }
 
   @Get('advanced')
-  getAdvanced(@Param('analysisId') analysisId: string) {
+  async getAdvanced(@Param('analysisId') analysisId: string, @Request() req) {
+    await this.ensureAccess(analysisId, req.user.id);
     return this.ml.get(`/analysis/${analysisId}/advanced`);
   }
 
   @Get('intelligence')
-  getIntelligence(@Param('analysisId') analysisId: string) {
+  async getIntelligence(@Param('analysisId') analysisId: string, @Request() req) {
+    await this.ensureAccess(analysisId, req.user.id);
     return this.ml.get(`/analysis/${analysisId}/intelligence`);
   }
 
   @Get('timeline')
-  getTimeline(@Param('analysisId') analysisId: string) {
+  async getTimeline(@Param('analysisId') analysisId: string, @Request() req) {
+    await this.ensureAccess(analysisId, req.user.id);
     return this.ml.get(`/analysis/${analysisId}/timeline`);
   }
 
   @Get('narrative')
-  getNarrative(@Param('analysisId') analysisId: string) {
+  async getNarrative(@Param('analysisId') analysisId: string, @Request() req) {
+    await this.ensureAccess(analysisId, req.user.id);
     return this.ml.get(`/analysis/${analysisId}/narrative`);
   }
 
   @Get('tactical-insights')
-  getTacticalInsights(@Param('analysisId') analysisId: string) {
+  async getTacticalInsights(@Param('analysisId') analysisId: string, @Request() req) {
+    await this.ensureAccess(analysisId, req.user.id);
     return this.ml.get(`/analysis/${analysisId}/tactical-insights`);
   }
 
   @Get('performance-metrics')
-  getPerformanceMetrics(@Param('analysisId') analysisId: string) {
+  async getPerformanceMetrics(@Param('analysisId') analysisId: string, @Request() req) {
+    await this.ensureAccess(analysisId, req.user.id);
     return this.ml.get(`/analysis/${analysisId}/performance-metrics`);
   }
 
   @Get('live-insights')
-  getLiveInsights(@Param('analysisId') analysisId: string) {
+  async getLiveInsights(@Param('analysisId') analysisId: string, @Request() req) {
+    await this.ensureAccess(analysisId, req.user.id);
     return this.ml.get(`/analysis/${analysisId}/live-insights`);
   }
 
   @Get('real-time-stream')
-  getRealTimeStream(@Param('analysisId') analysisId: string) {
+  async getRealTimeStream(@Param('analysisId') analysisId: string, @Request() req) {
+    await this.ensureAccess(analysisId, req.user.id);
     return this.ml.get(`/analysis/${analysisId}/real-time-stream`);
   }
 
   @Get('all-data')
-  getAllData(@Param('analysisId') analysisId: string) {
+  async getAllData(@Param('analysisId') analysisId: string, @Request() req) {
+    await this.ensureAccess(analysisId, req.user.id);
     return this.ml.get(`/analysis/${analysisId}/all-data`);
   }
 
@@ -123,10 +146,13 @@ export class AnalysisResultsController {
   @ApiResponse({ status: 200, description: 'Substitution suggestions returned' })
   async suggestSubstitutions(
     @Param('analysisId') analysisId: string,
+    @Request() req,
     @Query('minute') minute?: string,
     @Query('score_home') scoreHome?: string,
     @Query('score_away') scoreAway?: string,
   ) {
+    await this.ensureAccess(analysisId, req.user.id);
+
     const params = {
       ...(minute ? { minute } : {}),
       ...(scoreHome ? { score_home: scoreHome } : {}),

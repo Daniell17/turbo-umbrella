@@ -1,4 +1,4 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, ForbiddenException } from '@nestjs/common';
 
 import { randomUUID } from 'crypto';
 
@@ -555,7 +555,7 @@ export class SimulatorService {
 
 
 
-  async getAdviceSession(matchId: string): Promise<AdviceSession> {
+  async getAdviceSession(matchId: string, userId?: string): Promise<AdviceSession> {
 
     const row = await this.prisma.adviceSession.findUnique({
 
@@ -573,15 +573,31 @@ export class SimulatorService {
 
 
 
+    if (!userId || !row.userId || row.userId !== userId) {
+
+      throw new ForbiddenException('Not authorized to access this advice session');
+
+    }
+
+
+
     return this.toSession(row);
 
   }
 
 
 
-  async updateAdviceSession(matchId: string, context: Partial<MatchContext>): Promise<AdviceSession> {
+  async updateAdviceSession(
 
-    const session = await this.getAdviceSession(matchId);
+    matchId: string,
+
+    context: Partial<MatchContext>,
+
+    userId?: string,
+
+  ): Promise<AdviceSession> {
+
+    const session = await this.getAdviceSession(matchId, userId);
 
     session.current_context = { ...session.current_context, ...context };
 
@@ -601,7 +617,7 @@ export class SimulatorService {
 
 
 
-  async endAdviceSession(matchId: string) {
+  async endAdviceSession(matchId: string, userId?: string) {
 
     const row = await this.prisma.adviceSession.findUnique({
 
@@ -614,6 +630,14 @@ export class SimulatorService {
     if (!row) {
 
       throw new NotFoundException(`Advice session not found for match ${matchId}`);
+
+    }
+
+
+
+    if (!userId || !row.userId || row.userId !== userId) {
+
+      throw new ForbiddenException('Not authorized to end this advice session');
 
     }
 
@@ -643,9 +667,15 @@ export class SimulatorService {
 
   async listAdviceSessions(userId?: string, limit = 20) {
 
+    if (!userId) {
+
+      throw new ForbiddenException('Not authorized to list advice sessions');
+
+    }
+
     const take = Math.min(Math.max(limit, 1), 50);
 
-    const where = userId ? { userId } : {};
+    const where = { userId };
 
 
 

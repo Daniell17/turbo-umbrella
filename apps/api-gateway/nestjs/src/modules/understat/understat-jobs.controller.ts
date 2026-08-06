@@ -6,8 +6,12 @@ import {
   HttpStatus,
   Param,
   Post,
+  UseGuards,
 } from '@nestjs/common';
-import { ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
+import { Roles } from '../../common/decorators/roles.decorator';
+import { RolesGuard } from '../../common/guards/roles.guard';
+import { JwtAuthGuard } from '../auth/guards/auth.guards';
 import {
   EnqueueAllJobsDto,
   EnqueueLeagueJobDto,
@@ -17,6 +21,9 @@ import { UnderstatJobsService } from './understat-jobs.service';
 
 @ApiTags('Understat xG Jobs (QStash)')
 @Controller('understat/jobs')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('admin')
+@ApiBearerAuth()
 export class UnderstatJobsController {
   constructor(private readonly jobsService: UnderstatJobsService) {}
 

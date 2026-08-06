@@ -48,6 +48,7 @@ export class ExportController {
     @Request() req,
     @Res() res: Response,
   ) {
+    await this.exportService.assertAnalysisAccess(analysisId, req.user.id);
     const format = body?.format ?? 'csv';
     const path = `/export/analysis/${analysisId}`;
 
@@ -128,7 +129,8 @@ export class ExportController {
 
   @Get('analysis/:analysisId/clips')
   @ApiOperation({ summary: 'Get clip timestamps via ML core (frontend alias)' })
-  async getAnalysisClips(@Param('analysisId') analysisId: string) {
+  async getAnalysisClips(@Param('analysisId') analysisId: string, @Request() req) {
+    await this.exportService.assertAnalysisAccess(analysisId, req.user.id);
     return this.mlProxy.get(`/export/analysis/${analysisId}/clips`);
   }
 

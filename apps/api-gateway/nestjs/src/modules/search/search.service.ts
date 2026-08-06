@@ -304,7 +304,9 @@ export class SearchService {
     status?: string,
     teamId?: string,
   ) {
-    const where: any = {};
+    const where: any = {
+      isPublic: true,
+    };
 
     if (search) {
       where.OR = [
@@ -340,7 +342,6 @@ export class SearchService {
               id: true,
               firstName: true,
               lastName: true,
-              email: true,
             },
           },
           team: {
@@ -500,6 +501,7 @@ export class SearchService {
     if (!type || type === 'analyses') {
       const analyses = await this.prisma.analysis.findMany({
         where: {
+          isPublic: true,
           title: {
             contains: searchLower,
             mode: 'insensitive',

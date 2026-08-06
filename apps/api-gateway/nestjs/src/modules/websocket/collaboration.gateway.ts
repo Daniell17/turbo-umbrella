@@ -161,6 +161,9 @@ export class CollaborationGateway implements OnGatewayConnection, OnGatewayDisco
       this.resolveAnalysisId(client);
     if (!analysisId) return { ok: false };
 
+    const allowed = await this.canAccessAnalysis(analysisId, userId);
+    if (!allowed) return { ok: false, error: 'Forbidden' };
+
     const type = body?.type || 'message';
     const user = await this.prisma.user.findUnique({
       where: { id: userId },

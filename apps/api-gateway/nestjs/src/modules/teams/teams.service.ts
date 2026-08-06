@@ -70,7 +70,15 @@ export class TeamsService {
     const team = await this.prisma.team.findFirst({
       where: { id, isActive: true },
       include: {
-        createdByUser: true,
+        createdByUser: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            username: true,
+            avatarUrl: true,
+          },
+        },
         players: true,
       },
     });
@@ -395,13 +403,17 @@ export class TeamsService {
     }
   }
 
-  async getAnalyticsDashboard(teamId: string) {
+  async getAnalyticsDashboard(teamId: string, userId: string, userRole: string) {
     const team = await this.prisma.team.findFirst({
       where: { id: teamId, isActive: true },
     });
 
     if (!team) {
       throw new NotFoundException('Team not found');
+    }
+
+    if (team.createdBy !== userId && userRole !== 'admin') {
+      throw new ForbiddenException('Not authorized to view this team analytics');
     }
 
     const [statistics, performanceMetrics, analyses] = await Promise.all([

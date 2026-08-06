@@ -46,6 +46,31 @@ export class ExportService {
     }
   }
 
+  async assertAnalysisAccess(analysisId: string, userId: string) {
+    const analysis = await this.prisma.analysis.findFirst({
+      where: {
+        id: analysisId,
+        OR: [
+          { userId },
+          { isPublic: true },
+          {
+            collaborators: {
+              some: {
+                userId,
+                status: 'accepted',
+              },
+            },
+          },
+        ],
+      },
+      select: { id: true },
+    });
+
+    if (!analysis) {
+      throw new NotFoundException('Analysis not found');
+    }
+  }
+
   async create(createExportDto: CreateExportDto, userId: string) {
     const exportRecord = await this.prisma.dataExport.create({
       data: {
@@ -419,15 +444,14 @@ export class ExportService {
     userId?: string,
     mlSummary?: Record<string, unknown>,
   ): Promise<{ format: 'markdown'; content: string; metadata: Record<string, unknown> }> {
-    const analysis = userId
-      ? await this.prisma.analysis.findFirst({
-          where: { id: analysisId, userId },
-          include: { team: true, insights: true, predictions: true },
-        })
-      : await this.prisma.analysis.findFirst({
-          where: { id: analysisId },
-          include: { team: true, insights: true, predictions: true },
-        });
+    if (userId) {
+      await this.assertAnalysisAccess(analysisId, userId);
+    }
+
+    const analysis = await this.prisma.analysis.findFirst({
+      where: { id: analysisId },
+      include: { team: true, insights: true, predictions: true },
+    });
 
     if (!analysis) {
       throw new NotFoundException('Analysis not found');
@@ -543,9 +567,11 @@ export class ExportService {
     userId?: string,
     mlSummary?: Record<string, unknown>,
   ): Promise<Buffer> {
-    const analysis = userId
-      ? await this.prisma.analysis.findFirst({ where: { id: analysisId, userId } })
-      : await this.prisma.analysis.findFirst({ where: { id: analysisId } });
+    if (userId) {
+      await this.assertAnalysisAccess(analysisId, userId);
+    }
+
+    const analysis = await this.prisma.analysis.findFirst({ where: { id: analysisId } });
 
     const title = analysis?.title ?? `Analysis ${analysisId}`;
     const status = analysis?.status ?? 'unknown';

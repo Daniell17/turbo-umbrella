@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { EmailService } from '../../common/email/email.service';
 import * as bcrypt from 'bcryptjs';
 import { RegisterDto, LoginDto, UpdateProfileDto, ChangePasswordDto, RequestPasswordResetDto, ResetPasswordDto, VerifyEmailDto, ResendVerificationDto } from './dto/auth.dto';
 
@@ -21,6 +22,7 @@ export class AuthService {
     private prisma: PrismaService,
     private jwtService: JwtService,
     private configService: ConfigService,
+    private emailService: EmailService,
     @Inject(CACHE_MANAGER) private readonly cache: Cache,
   ) {}
 
@@ -407,9 +409,15 @@ export class AuthService {
     this.logger.log(`Password reset requested for ${email}`);
     this.logAuditEvent(user.id, 'password_reset_requested', { email });
 
+    await this.emailService.send({
+      to: email,
+      subject: 'Reset your password',
+      text: `Use this link to reset your password (expires in 1 hour):\n\n${resetUrl}\n\nIf you did not request this, you can ignore this email.`,
+      html: `<p>Use this link to reset your password (expires in 1 hour):</p><p><a href="${resetUrl}">${resetUrl}</a></p><p>If you did not request this, you can ignore this email.</p>`,
+    });
+
     return {
       message: 'If the email exists, a password reset link has been sent',
-      resetToken,
     };
   }
 

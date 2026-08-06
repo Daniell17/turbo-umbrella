@@ -8,8 +8,11 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { ApiOperation, ApiParam, ApiQuery, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiParam, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { ThrottlerGuard } from '@nestjs/throttler';
+import { Roles } from '../../common/decorators/roles.decorator';
+import { RolesGuard } from '../../common/guards/roles.guard';
+import { JwtAuthGuard } from '../auth/guards/auth.guards';
 import { UnderstatService } from './understat.service';
 import { UnderstatJobsService } from './understat-jobs.service';
 
@@ -31,7 +34,7 @@ export class UnderstatController {
 
   @Get('league/:slug')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'League bundle — matches + team xG tables (cached)' })
+  @ApiOperation({ summary: 'League bundle - matches + team xG tables (cached)' })
   @ApiParam({ name: 'slug', example: 'EPL' })
   @ApiQuery({ name: 'season', required: false, example: '2025' })
   @ApiQuery({ name: 'refresh', required: false, example: 'false' })
@@ -77,9 +80,12 @@ export class UnderstatController {
   }
 
   @Post('sync')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @ApiBearerAuth()
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Scrape all top-5 leagues via Puppeteer and refresh cache',
+    summary: 'Scrape all top-5 leagues via Puppeteer and refresh cache (Admin)',
   })
   @ApiQuery({ name: 'season', required: false })
   @ApiQuery({
@@ -96,8 +102,11 @@ export class UnderstatController {
   }
 
   @Post('sync/:slug')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @ApiBearerAuth()
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Scrape one league and refresh cache' })
+  @ApiOperation({ summary: 'Scrape one league and refresh cache (Admin)' })
   @ApiParam({ name: 'slug', example: 'EPL' })
   @ApiQuery({ name: 'season', required: false })
   @ApiQuery({

@@ -1482,7 +1482,7 @@ export class AnalysisService {
     };
   }
 
-  private async assertAnalysisAccess(analysisId: string, userId: string) {
+  async assertAnalysisAccess(analysisId: string, userId: string) {
     const analysis = await this.prisma.analysis.findFirst({
       where: {
         id: analysisId,

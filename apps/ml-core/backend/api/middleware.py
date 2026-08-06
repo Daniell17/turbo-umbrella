@@ -1,6 +1,7 @@
 """
 Middleware for request processing, security, and logging
 """
+import os
 import time
 import logging
 from fastapi import Request, Response
@@ -86,21 +87,37 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
 
 class ServiceTokenMiddleware(BaseHTTPMiddleware):
-    """Require X-ML-Service-Token / Bearer when ML_SERVICE_TOKEN is configured."""
+    """Require X-ML-Service-Token / Bearer for ML endpoints.
+
+    In production (NODE_ENV=production), a token is always required.
+    In non-production, requests are allowed without a token only when
+    ML_SERVICE_TOKEN is unset (local development convenience).
+    """
 
     OPEN_PATHS = {"/health", "/docs", "/redoc", "/openapi.json"}
 
     def __init__(self, app, service_token: str = ""):
         super().__init__(app)
         self.service_token = (service_token or "").strip()
+        self.require_token = (
+            os.environ.get("NODE_ENV", "").lower() == "production"
+            or bool(self.service_token)
+        )
 
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
-        if not self.service_token:
-            return await call_next(request)
-
         path = request.url.path
         if path in self.OPEN_PATHS or path.startswith("/docs") or path.startswith("/redoc"):
             return await call_next(request)
+
+        if not self.require_token:
+            return await call_next(request)
+
+        if not self.service_token:
+            logger.error("ML_SERVICE_TOKEN is required in production but is not set")
+            return JSONResponse(
+                status_code=503,
+                content={"detail": "ML service token is not configured"},
+            )
 
         header_token = request.headers.get("x-ml-service-token", "")
         auth = request.headers.get("authorization", "")
