@@ -50,6 +50,18 @@ const LEAGUE_CODE_MAP: Record<number, string> = {
   262: 'MX',  // Liga MX
 };
 
+/**
+ * Resolve a competition path segment. Legacy (API-Sports style) IDs map to codes;
+ * native Football-Data competition IDs (>= 2000, e.g. 2016 = Championship) are
+ * returned by our own match payloads and are accepted by Football-Data directly.
+ */
+function competitionCode(leagueId: number | string): string | undefined {
+  const n = Number(leagueId);
+  if (LEAGUE_CODE_MAP[n]) return LEAGUE_CODE_MAP[n];
+  if (Number.isInteger(n) && n >= 2000 && n < 10000) return String(n);
+  return undefined;
+}
+
 @Injectable()
 export class FootballService {
   private readonly logger = new Logger(FootballService.name);
@@ -486,7 +498,7 @@ export class FootballService {
     this.logger.log('Fetching matches by date (Football-Data.org)');
     const date = query?.date ?? new Date().toISOString().split('T')[0];
     const dateTo = this.clampMatchDateTo(date, query?.dateTo);
-    const code = query?.league ? LEAGUE_CODE_MAP[Number(query.league)] : null;
+    const code = query?.league ? (competitionCode(query.league) ?? null) : null;
     const season = query?.season ?? this.getCurrentSeasonYear();
 
     // Football-Data.org returns nothing when dateFrom === dateTo, so for a
@@ -754,7 +766,7 @@ export class FootballService {
     this.logger.log('Fetching teams (Football-Data.org)');
     const lid = leagueId != null ? Number(leagueId) : 39;
     const sec = season != null ? season : this.getCurrentSeasonYear();
-    const code = LEAGUE_CODE_MAP[lid];
+    const code = competitionCode(lid);
     if (code) {
       const data = await this.makeApiRequest<{ teams?: any[] }>(
         `/competitions/${code}/teams?season=${sec}`,
@@ -774,7 +786,7 @@ export class FootballService {
 
   async getStandings(leagueId: number, season: number): Promise<any> {
     this.logger.log(`Fetching standings for league ${leagueId}, season ${season} (Football-Data.org)`);
-    const code = LEAGUE_CODE_MAP[Number(leagueId)];
+    const code = competitionCode(leagueId);
     if (!code) {
       throw new HttpException(
         `League ID ${leagueId} not mapped. Supported: ${Object.keys(LEAGUE_CODE_MAP).join(', ')}`,
@@ -813,7 +825,7 @@ export class FootballService {
 
   async getTopScorers(leagueId: number, season: number): Promise<any> {
     this.logger.log(`Fetching top scorers for league ${leagueId}, season ${season} (Football-Data.org)`);
-    const code = LEAGUE_CODE_MAP[Number(leagueId)];
+    const code = competitionCode(leagueId);
     if (!code) {
       return this.toLiveResponse([], { leagueId, season });
     }
@@ -832,7 +844,7 @@ export class FootballService {
 
   async getTopAssists(leagueId: number, season: number): Promise<any> {
     this.logger.log(`Fetching top assists for league ${leagueId}, season ${season} (Football-Data.org)`);
-    const code = LEAGUE_CODE_MAP[Number(leagueId)];
+    const code = competitionCode(leagueId);
     if (!code) {
       return this.toLiveResponse([], { leagueId, season });
     }
