@@ -91,7 +91,9 @@ export async function createApp(options: { serverless?: boolean } = {}): Promise
   );
 
   // CORS configuration
-  const corsOrigins = configService.get('CORS_ORIGINS')?.split(',') || [
+  const corsOriginPattern = configService.get<string>('CORS_ORIGIN_PATTERN');
+  const corsOriginRegex = corsOriginPattern ? new RegExp(corsOriginPattern) : null;
+  const corsOrigins = configService.get('CORS_ORIGINS')?.split(',').map((o: string) => o.trim()) || [
     'http://localhost:3000',
     'http://localhost:3001',
     'http://localhost:3002',
@@ -105,6 +107,11 @@ export async function createApp(options: { serverless?: boolean } = {}): Promise
 
       // Check if origin is in allowed list
       if (corsOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+
+      // Optional regex (e.g. Vercel preview deployments of the frontend)
+      if (corsOriginRegex?.test(origin)) {
         return callback(null, true);
       }
 
