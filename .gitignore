@@ -92,3 +92,9 @@ restructure.py
 
 # Local e2e probe artifacts
 .e2e-tmp/
+
+# YOLO weights: ultralytics downloads yolov8n.pt on first use (see detector.py)
+*.pt
+
+# Vendored AI tooling
+.cursor/skills/

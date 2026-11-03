@@ -1,5 +1,5 @@
 import { NestFactory } from '@nestjs/core';
-import { Logger, ValidationPipe } from '@nestjs/common';
+import { INestApplication, Logger, ValidationPipe } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
 import helmet from 'helmet';
@@ -11,17 +11,23 @@ import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { PrismaService } from './common/prisma/prisma.service';
 import { initSentry } from './common/observability/sentry';
 
-async function bootstrap() {
+/**
+ * Builds and configures the Nest application without listening.
+ * Shared by the long-running server (bootstrap below) and the Vercel
+ * serverless entry (src/serverless.ts).
+ */
+export async function createApp(options: { serverless?: boolean } = {}): Promise<INestApplication> {
   await initSentry();
 
   const app = await NestFactory.create(AppModule, { rawBody: true });
   const configService = app.get(ConfigService);
   const logger = new Logger('Bootstrap');
 
-  app.enableShutdownHooks();
-
-  const prismaService = app.get(PrismaService);
-  await prismaService.enableShutdownHooks(app);
+  if (!options.serverless) {
+    app.enableShutdownHooks();
+    const prismaService = app.get(PrismaService);
+    await prismaService.enableShutdownHooks(app);
+  }
 
   // Request correlation — ensure every request has X-Request-Id early
   app.use((req: any, res: any, next: () => void) => {
@@ -37,6 +43,7 @@ async function bootstrap() {
     next();
   });
 
+  if (!options.serverless) {
   const shutdown = async (signal: string) => {
     logger.log(`${signal} received — closing HTTP server and connections`);
     try {
@@ -50,6 +57,7 @@ async function bootstrap() {
 
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
   process.on('SIGINT', () => void shutdown('SIGINT'));
+  }
 
   app.use(helmet({
     contentSecurityPolicy: {
@@ -150,6 +158,15 @@ async function bootstrap() {
     logger.log('Swagger UI disabled (set SWAGGER_ENABLED=true to enable in production)');
   }
 
+  return app;
+}
+
+async function bootstrap() {
+  const app = await createApp();
+  const configService = app.get(ConfigService);
+  const logger = new Logger('Bootstrap');
+  const swaggerEnabled = configService.get<boolean>('swagger.enabled');
+
   const portRaw = configService.get<string>('PORT') ?? configService.get<number>('port');
   const port = (typeof portRaw === 'number' && !Number.isNaN(portRaw))
     ? portRaw
@@ -163,4 +180,6 @@ async function bootstrap() {
   logger.log(`Python API URL: ${configService.get('PYTHON_API_URL')}`);
 }
 
-bootstrap();
+if (require.main === module) {
+  bootstrap();
+}
