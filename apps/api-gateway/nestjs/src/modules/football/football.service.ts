@@ -487,18 +487,25 @@ export class FootballService {
     const code = query?.league ? LEAGUE_CODE_MAP[Number(query.league)] : null;
     const season = query?.season ?? this.getCurrentSeasonYear();
 
+    // Football-Data.org returns nothing when dateFrom === dateTo, so query
+    // [date, date+1) and keep only matches whose UTC kickoff falls on `date`.
     if (code) {
-    const data = await this.makeApiRequest<{ matches?: any[] }>(
-      `/competitions/${code}/matches?season=${season}&dateFrom=${date}&dateTo=${date}`,
-      true,
-      120,
-    );
-      const list = (data?.matches ?? []) as any[];
+      const next = new Date(`${date}T00:00:00Z`);
+      next.setUTCDate(next.getUTCDate() + 1);
+      const dateTo = next.toISOString().split('T')[0];
+      const data = await this.makeApiRequest<{ matches?: any[] }>(
+        `/competitions/${code}/matches?season=${season}&dateFrom=${date}&dateTo=${dateTo}`,
+        true,
+        120,
+      );
+      const list = ((data?.matches ?? []) as any[]).filter(
+        (m) => typeof m?.utcDate === 'string' && m.utcDate.startsWith(date),
+      );
       const normalized = list.map((m) => this.normalizeMatch(m));
       return this.toLiveResponse(normalized, { date, league: query.league, season });
     }
 
-    const data = await this.makeApiRequest<{ matches?: any[] }>(`/matches?dateFrom=${date}&dateTo=${date}`);
+    const data = await this.makeApiRequest<{ matches?: any[] }>(`/matches?date=${date}`);
     const list = (data?.matches ?? []) as any[];
     const normalized = list.map((m) => this.normalizeMatch(m));
     return this.toLiveResponse(normalized, { date });

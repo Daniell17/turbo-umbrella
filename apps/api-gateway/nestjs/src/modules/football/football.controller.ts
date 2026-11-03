@@ -169,6 +169,16 @@ export class FootballController {
     return this.footballService.getMatchesByDate(query);
   }
 
+  @Get('matches/today')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Get today's matches" })
+  async getTodaysMatches(@Query() query: GetMatchesByDateQueryDto): Promise<LiveMatchesResponseDto> {
+    return this.footballService.getMatchesByDate({
+      ...query,
+      date: new Date().toISOString().split('T')[0],
+    });
+  }
+
   @Get('matches/:id')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ 
