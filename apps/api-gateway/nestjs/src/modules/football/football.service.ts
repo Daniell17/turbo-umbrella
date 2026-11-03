@@ -35,7 +35,7 @@ const LEAGUE_CODE_MAP: Record<number, string> = {
   39: 'PL',   // Premier League
   40: 'ELC',  // Championship
   61: 'FL1',  // Ligue 1
-  71: 'BSA',  // Brasileirão
+  71: 'BSA',  // BrasileirÃ£o
   78: 'BL1',  // Bundesliga
   88: 'DED',  // Eredivisie
   94: 'PPL',  // Primeira Liga
@@ -172,7 +172,7 @@ export class FootballService {
     const cacheKey = `football_data_${path}`;
 
     try {
-      // Serve cache first — never burn upstream quota on a hit
+      // Serve cache first â€” never burn upstream quota on a hit
       if (useCache) {
         const cached = await this.cacheManager.get<T>(cacheKey);
         if (cached) {
@@ -423,6 +423,7 @@ export class FootballService {
         ? {
             id: m.competition.id,
             name: m.competition.name,
+            logo: m.competition.emblem ?? m.competition.logo,
             round: m?.matchday != null ? `Matchday ${m.matchday}` : m?.stage,
           }
         : undefined,
@@ -484,31 +485,49 @@ export class FootballService {
   async getMatchesByDate(query: GetMatchesByDateQueryDto): Promise<LiveMatchesResponseDto> {
     this.logger.log('Fetching matches by date (Football-Data.org)');
     const date = query?.date ?? new Date().toISOString().split('T')[0];
+    const dateTo = this.clampMatchDateTo(date, query?.dateTo);
     const code = query?.league ? LEAGUE_CODE_MAP[Number(query.league)] : null;
     const season = query?.season ?? this.getCurrentSeasonYear();
 
-    // Football-Data.org returns nothing when dateFrom === dateTo, so query
-    // [date, date+1) and keep only matches whose UTC kickoff falls on `date`.
-    if (code) {
+    // Football-Data.org returns nothing when dateFrom === dateTo, so for a
+    // single day query [date, date+1] and keep only matches kicking off on `date`.
+    const singleDay = dateTo === date;
+    let queryTo = dateTo;
+    if (singleDay) {
       const next = new Date(`${date}T00:00:00Z`);
       next.setUTCDate(next.getUTCDate() + 1);
-      const dateTo = next.toISOString().split('T')[0];
+      queryTo = next.toISOString().split('T')[0];
+    }
+    const keep = (m: any) =>
+      !singleDay || (typeof m?.utcDate === 'string' && m.utcDate.startsWith(date));
+
+    if (code) {
       const data = await this.makeApiRequest<{ matches?: any[] }>(
-        `/competitions/${code}/matches?season=${season}&dateFrom=${date}&dateTo=${dateTo}`,
+        `/competitions/${code}/matches?season=${season}&dateFrom=${date}&dateTo=${queryTo}`,
         true,
         120,
       );
-      const list = ((data?.matches ?? []) as any[]).filter(
-        (m) => typeof m?.utcDate === 'string' && m.utcDate.startsWith(date),
-      );
+      const list = ((data?.matches ?? []) as any[]).filter(keep);
       const normalized = list.map((m) => this.normalizeMatch(m));
-      return this.toLiveResponse(normalized, { date, league: query.league, season });
+      return this.toLiveResponse(normalized, { date, dateTo, league: query.league, season });
     }
 
-    const data = await this.makeApiRequest<{ matches?: any[] }>(`/matches?date=${date}`);
-    const list = (data?.matches ?? []) as any[];
+    const data = await this.makeApiRequest<{ matches?: any[] }>(`/matches?dateFrom=${date}&dateTo=${queryTo}`);
+    const list = ((data?.matches ?? []) as any[]).filter(keep);
     const normalized = list.map((m) => this.normalizeMatch(m));
-    return this.toLiveResponse(normalized, { date });
+    return this.toLiveResponse(normalized, { date, dateTo });
+  }
+
+  /** Football-Data.org allows at most 10 days on /matches date windows. */
+  private clampMatchDateTo(dateFrom: string, dateTo?: string): string {
+    if (!dateTo || dateTo <= dateFrom) return dateFrom;
+    const from = new Date(`${dateFrom}T00:00:00Z`);
+    const to = new Date(`${dateTo}T00:00:00Z`);
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return dateFrom;
+    const max = new Date(from);
+    max.setUTCDate(max.getUTCDate() + 9);
+    const clamped = to > max ? max : to;
+    return clamped.toISOString().split('T')[0];
   }
 
   async getMatchById(matchId: number): Promise<LiveMatchesResponseDto> {
@@ -573,7 +592,7 @@ export class FootballService {
     const nextN = query?.next != null ? parseInt(String(query.next), 10) : NaN;
     const lastN = query?.last != null ? parseInt(String(query.last), 10) : NaN;
 
-    // Prefer narrow upstream queries — full-season pulls are slow and burn quota
+    // Prefer narrow upstream queries â€” full-season pulls are slow and burn quota
     if (Number.isFinite(nextN) && nextN > 0) {
       params.set('status', 'SCHEDULED,TIMED');
       params.set('limit', String(Math.min(nextN, 20)));
@@ -785,7 +804,7 @@ export class FootballService {
       },
       statistics: [
         {
-          team: { id: team.id, name: team.name ?? team.shortName },
+          team: { id: team.id, name: team.name ?? team.shortName, logo: team.crest ?? team.emblem },
           goals: { total: goals, assists },
         },
       ],

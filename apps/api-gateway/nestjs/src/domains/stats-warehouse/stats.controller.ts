@@ -27,7 +27,7 @@ export class StatsController {
     private readonly understat: UnderstatService,
   ) {}
 
-  @Options(['status', 'sync/status', 'sources', 'warehouse/summary', 'teams', 'players'])
+  @Options(['status', 'sync/status', 'sources', 'warehouse/summary', 'teams', 'players', 'nights', 'h2h', 'teams/:id/seasons', 'teams/:id/matches'])
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'CORS preflight for public stats GET routes' })
   preflightPublicStats() {
@@ -127,14 +127,72 @@ export class StatsController {
   }
 
   @Get('teams/:id/matches')
-  @ApiOperation({ summary: 'Warehouse match history for a team (DNA / scouting)' })
+  @Header('Cache-Control', 'public, max-age=60, stale-while-revalidate=120')
+  @ApiOperation({ summary: 'Warehouse match history for a team (DNA / Record)' })
   @ApiQuery({ name: 'limit', required: false, type: Number })
-  async getTeamMatches(@Param('id') id: string, @Query('limit') limit?: string) {
+  @ApiQuery({ name: 'season', required: false })
+  async getTeamMatches(
+    @Param('id') id: string,
+    @Query('limit') limit?: string,
+    @Query('season') season?: string,
+  ) {
     const parsed = limit ? parseInt(limit, 10) : 12;
     return this.statsQuery.getTeamMatchHistory(
       id,
       Number.isFinite(parsed) ? parsed : 12,
+      season,
     );
+  }
+
+  @Get('teams/:id/seasons')
+  @Header('Cache-Control', 'public, max-age=120, stale-while-revalidate=300')
+  @ApiOperation({ summary: 'Warehouse season series for a team (The Record)' })
+  async getTeamSeasons(@Param('id') id: string) {
+    return this.statsQuery.getTeamSeasons(id);
+  }
+
+  @Get('nights')
+  @Header('Cache-Control', 'public, max-age=120, stale-while-revalidate=300')
+  @ApiOperation({ summary: 'Warehouse matches on a calendar month/day across seasons' })
+  @ApiQuery({ name: 'month', required: false, type: Number })
+  @ApiQuery({ name: 'day', required: false, type: Number })
+  @ApiQuery({ name: 'teams', required: false, description: 'Comma-separated team names to prefer' })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  async getNights(
+    @Query('month') month?: string,
+    @Query('day') day?: string,
+    @Query('teams') teams?: string,
+    @Query('limit') limit?: string,
+  ) {
+    const now = new Date();
+    const parsedMonth = month ? parseInt(month, 10) : now.getUTCMonth() + 1;
+    const parsedDay = day ? parseInt(day, 10) : now.getUTCDate();
+    const parsedLimit = limit ? parseInt(limit, 10) : undefined;
+    return this.statsQuery.getNights({
+      month: Number.isFinite(parsedMonth) ? parsedMonth : now.getUTCMonth() + 1,
+      day: Number.isFinite(parsedDay) ? parsedDay : now.getUTCDate(),
+      teams: teams ? teams.split(',').map((t) => t.trim()).filter(Boolean) : undefined,
+      limit: Number.isFinite(parsedLimit) ? parsedLimit : undefined,
+    });
+  }
+
+  @Get('h2h')
+  @Header('Cache-Control', 'public, max-age=120, stale-while-revalidate=300')
+  @ApiOperation({ summary: 'Warehouse head-to-head meetings across seasons' })
+  @ApiQuery({ name: 'teamA', required: true })
+  @ApiQuery({ name: 'teamB', required: true })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  async getHeadToHead(
+    @Query('teamA') teamA?: string,
+    @Query('teamB') teamB?: string,
+    @Query('limit') limit?: string,
+  ) {
+    const parsedLimit = limit ? parseInt(limit, 10) : undefined;
+    return this.statsQuery.getHeadToHead({
+      teamA: teamA ?? '',
+      teamB: teamB ?? '',
+      limit: Number.isFinite(parsedLimit) ? parsedLimit : undefined,
+    });
   }
 
   @Get('leaders')

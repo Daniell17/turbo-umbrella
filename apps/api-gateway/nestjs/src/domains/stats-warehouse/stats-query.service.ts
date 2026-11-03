@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 
 export type WarehousePlayerResult = {
@@ -49,6 +50,24 @@ export type WarehouseTeamResult = {
   season: string;
   metrics: Record<string, number>;
   source: string;
+};
+
+export type WarehouseMatchResult = {
+  match_id: string;
+  date: string;
+  home: string;
+  away: string;
+  score: { home: number | null; away: number | null };
+  competition: string;
+  season: string;
+  source: string;
+  homeXg?: number | null;
+  awayXg?: number | null;
+};
+
+export type WarehouseTeamSeasonRow = WarehouseTeamResult & {
+  scrapedAt?: string;
+  updatedAt?: string;
 };
 
 export type TeamDetailResult = {
@@ -337,49 +356,242 @@ export class StatsQueryService {
     };
   }
 
-  async getTeamMatchHistory(teamKey: string, limit = 12) {
+  async getTeamMatchHistory(teamKey: string, limit = 12, season?: string) {
     const key = teamKey.trim();
-    if (!key) return { teamName: null, matches: [] as unknown[] };
+    if (!key) return { teamName: null, matches: [] as WarehouseMatchResult[] };
 
-    const teamRow = await this.prisma.teamSeasonStats.findFirst({
-      where: {
-        OR: [
-          { id: key },
-          { externalId: key },
-          { teamName: { equals: key, mode: 'insensitive' } },
-        ],
-      },
-      orderBy: { updatedAt: 'desc' },
-    });
+    const teamRow = await this.resolveTeamRow(key);
     const teamName = teamRow?.teamName ?? key;
 
+    const where: Record<string, unknown> = {
+      OR: [
+        { homeTeam: { contains: teamName, mode: 'insensitive' } },
+        { awayTeam: { contains: teamName, mode: 'insensitive' } },
+      ],
+    };
+    if (season) where.season = season;
+
     const rows = await this.prisma.matchSeasonStats.findMany({
-      where: {
-        OR: [
-          { homeTeam: { contains: teamName, mode: 'insensitive' } },
-          { awayTeam: { contains: teamName, mode: 'insensitive' } },
-        ],
-      },
-      orderBy: { playedAt: 'desc' },
-      take: Math.min(Math.max(limit, 1), 40),
+      where,
+      orderBy: { playedAt: season ? 'asc' : 'desc' },
+      take: Math.min(Math.max(limit, 1), 80),
     });
 
     return {
       teamName,
-      matches: rows.map((m) => ({
-        match_id: m.externalId || m.id,
-        date: m.playedAt?.toISOString?.() ?? m.scrapedAt.toISOString(),
-        home: m.homeTeam,
-        away: m.awayTeam,
-        score: {
-          home: m.homeGoals,
-          away: m.awayGoals,
-        },
+      matches: rows.map((m) => this.mapMatch(m)),
+    };
+  }
+
+  async getTeamSeasons(teamKey: string) {
+    const key = teamKey.trim();
+    if (!key) return { teamName: null, seasons: [] as WarehouseTeamSeasonRow[] };
+
+    const teamRow = await this.resolveTeamRow(key);
+    const teamName = teamRow?.teamName ?? key;
+    const externalId = teamRow?.externalId;
+
+    const rows = await this.prisma.teamSeasonStats.findMany({
+      where: externalId
+        ? {
+            OR: [
+              { externalId },
+              { teamName: { equals: teamName, mode: 'insensitive' } },
+            ],
+          }
+        : { teamName: { equals: teamName, mode: 'insensitive' } },
+      orderBy: { season: 'desc' },
+      take: 24,
+    });
+
+    const seen = new Set<string>();
+    const seasons: WarehouseTeamSeasonRow[] = [];
+    for (const row of rows) {
+      if (seen.has(row.season)) continue;
+      seen.add(row.season);
+      seasons.push({
+        id: row.id,
+        externalId: row.externalId,
+        teamName: row.teamName,
+        league: row.league,
+        season: row.season,
+        metrics: (row.metrics as Record<string, number>) ?? {},
+        source: row.source,
+        scrapedAt: row.scrapedAt.toISOString(),
+        updatedAt: row.updatedAt.toISOString(),
+      });
+    }
+
+    return {
+      teamName: teamRow?.teamName ?? seasons[0]?.teamName ?? teamName,
+      externalId: teamRow?.externalId ?? seasons[0]?.externalId ?? null,
+      league: teamRow?.league ?? seasons[0]?.league ?? null,
+      seasons,
+    };
+  }
+
+  async getNights(params: {
+    month: number;
+    day: number;
+    teams?: string[];
+    limit?: number;
+  }) {
+    const month = Math.min(12, Math.max(1, Math.round(params.month) || 1));
+    const day = Math.min(31, Math.max(1, Math.round(params.day) || 1));
+    const take = Math.min(Math.max(params.limit ?? 24, 1), 80);
+    const names = (params.teams ?? [])
+      .map((n) => n.trim())
+      .filter((n) => n.length > 0)
+      .slice(0, 12);
+
+    type NightRow = {
+      id: string;
+      external_id: string;
+      competition: string;
+      season: string;
+      home_team: string;
+      away_team: string;
+      home_goals: number | null;
+      away_goals: number | null;
+      home_xg: number | null;
+      away_xg: number | null;
+      played_at: Date;
+      source: string;
+    };
+
+    const rows = await this.prisma.$queryRaw<NightRow[]>(Prisma.sql`
+      SELECT id, external_id, competition, season, home_team, away_team,
+             home_goals, away_goals, home_xg, away_xg, played_at, source
+      FROM match_season_stats
+      WHERE played_at IS NOT NULL
+        AND EXTRACT(MONTH FROM played_at) = ${month}
+        AND EXTRACT(DAY FROM played_at) = ${day}
+      ORDER BY played_at DESC
+      LIMIT ${take * 2}
+    `);
+
+    const mapped = rows.map((m) =>
+      this.mapMatch({
+        id: m.id,
+        externalId: m.external_id,
         competition: m.competition,
         season: m.season,
+        homeTeam: m.home_team,
+        awayTeam: m.away_team,
+        homeGoals: m.home_goals,
+        awayGoals: m.away_goals,
+        homeXg: m.home_xg,
+        awayXg: m.away_xg,
+        playedAt: m.played_at,
         source: m.source,
-        results: [],
-      })),
+        scrapedAt: m.played_at,
+      }),
+    );
+
+    const followed = names.map((n) => n.toLowerCase());
+    const ranked = [...mapped].sort((a, b) => {
+      const aHit = followed.some(
+        (n) => a.home.toLowerCase().includes(n) || a.away.toLowerCase().includes(n),
+      );
+      const bHit = followed.some(
+        (n) => b.home.toLowerCase().includes(n) || b.away.toLowerCase().includes(n),
+      );
+      if (aHit === bHit) return 0;
+      return aHit ? -1 : 1;
+    });
+
+    return {
+      month,
+      day,
+      matches: ranked.slice(0, take),
+    };
+  }
+
+  async getHeadToHead(params: { teamA: string; teamB: string; limit?: number }) {
+    const teamA = params.teamA.trim();
+    const teamB = params.teamB.trim();
+    const take = Math.min(Math.max(params.limit ?? 16, 1), 40);
+    if (!teamA || !teamB) return { teamA, teamB, meetings: [] as WarehouseMatchResult[] };
+
+    const [rowA, rowB] = await Promise.all([
+      this.resolveTeamRow(teamA),
+      this.resolveTeamRow(teamB),
+    ]);
+    const nameA = rowA?.teamName ?? teamA;
+    const nameB = rowB?.teamName ?? teamB;
+
+    const rows = await this.prisma.matchSeasonStats.findMany({
+      where: {
+        OR: [
+          {
+            AND: [
+              { homeTeam: { contains: nameA, mode: 'insensitive' } },
+              { awayTeam: { contains: nameB, mode: 'insensitive' } },
+            ],
+          },
+          {
+            AND: [
+              { homeTeam: { contains: nameB, mode: 'insensitive' } },
+              { awayTeam: { contains: nameA, mode: 'insensitive' } },
+            ],
+          },
+        ],
+      },
+      orderBy: { playedAt: 'asc' },
+      take,
+    });
+
+    return {
+      teamA: nameA,
+      teamB: nameB,
+      meetings: rows.map((m) => this.mapMatch(m)),
+    };
+  }
+
+  private async resolveTeamRow(key: string) {
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key);
+    return this.prisma.teamSeasonStats.findFirst({
+      where: {
+        OR: [
+          ...(isUuid ? [{ id: key }] : []),
+          { externalId: key },
+          { teamName: { equals: key, mode: 'insensitive' as const } },
+          { teamName: { contains: key, mode: 'insensitive' as const } },
+        ],
+      },
+      orderBy: { updatedAt: 'desc' },
+    });
+  }
+
+  private mapMatch(m: {
+    id: string;
+    externalId: string;
+    competition: string;
+    season: string;
+    homeTeam: string;
+    awayTeam: string;
+    homeGoals: number | null;
+    awayGoals: number | null;
+    homeXg?: number | null;
+    awayXg?: number | null;
+    playedAt: Date | null;
+    source: string;
+    scrapedAt: Date;
+  }): WarehouseMatchResult {
+    return {
+      match_id: m.externalId || m.id,
+      date: m.playedAt?.toISOString?.() ?? m.scrapedAt.toISOString(),
+      home: m.homeTeam,
+      away: m.awayTeam,
+      score: {
+        home: m.homeGoals,
+        away: m.awayGoals,
+      },
+      competition: m.competition,
+      season: m.season,
+      source: m.source,
+      homeXg: m.homeXg ?? null,
+      awayXg: m.awayXg ?? null,
     };
   }
 

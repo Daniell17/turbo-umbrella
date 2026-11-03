@@ -152,6 +152,11 @@ export class GetMatchesByDateQueryDto {
   @IsString()
   date?: string;
 
+  @ApiPropertyOptional({ description: 'Inclusive end date (YYYY-MM-DD). Max 10 days from date.' })
+  @IsOptional()
+  @IsString()
+  dateTo?: string;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
