@@ -40,6 +40,12 @@ import { EmailModule } from './common/email/email.module';
       inject: [ConfigService],
       useFactory: async (configService: ConfigService) => {
         const redisUrl = configService.get<string>('redis.url') || process.env.REDIS_URL;
+        const redisHostSet = Boolean(process.env.REDIS_HOST);
+        if (!redisUrl && !redisHostSet && process.env.NODE_ENV === 'production') {
+          // No Redis configured (e.g. serverless deploy): use in-memory cache
+          // instead of hanging on a localhost connection attempt.
+          return { ttl: 300000 };
+        }
         try {
           const store = await redisStore(
             redisUrl
