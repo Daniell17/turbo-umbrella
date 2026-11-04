@@ -22,7 +22,7 @@
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
-    "pretest:e2e": "if [ -n \"$CI\" ]; then prisma db push --skip-generate; fi",
+    "pretest:e2e": "if [ -n \"$CI\" ]; then DIRECT_URL=\"${DIRECT_URL:-$DATABASE_URL}\" prisma db push --skip-generate; fi",
     "test:e2e": "jest --config ./test/jest-e2e.json",
     "prisma:generate": "prisma generate",
     "db:push": "prisma db push",
