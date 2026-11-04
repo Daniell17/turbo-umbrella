@@ -26,8 +26,11 @@ import {
   GetLiveMatchesQueryDto,
   GetMatchesByDateQueryDto,
   GetTeamMatchesQueryDto,
-  GetMatchByIdParamsDto,
-  GetTeamMatchesParamsDto
+  H2hQueryDto,
+  MatchDayQueryDto,
+  ResolveTeamQueryDto,
+  StatsBundleQueryDto,
+  TeamsQueryDto,
 } from './dto/football.dto';
 
 @ApiTags('Football')
@@ -88,18 +91,8 @@ export class FootballController {
   @ApiQuery({ name: 'league', required: false, description: 'League ID (default 39 — Premier League)' })
   @ApiQuery({ name: 'season', required: false, description: 'Season year' })
   @ApiQuery({ name: 'timezone', required: false, description: 'Timezone for match times' })
-  async getMatchDay(
-    @Query('league') league?: string,
-    @Query('season') season?: string,
-    @Query('timezone') timezone?: string,
-  ) {
-    const leagueNum = league ? parseInt(league, 10) : undefined;
-    const seasonNum = season ? parseInt(season, 10) : undefined;
-    return this.footballService.getMatchDay({
-      league: Number.isFinite(leagueNum) ? leagueNum : undefined,
-      season: Number.isFinite(seasonNum) ? seasonNum : undefined,
-      timezone,
-    });
+  async getMatchDay(@Query() query: MatchDayQueryDto) {
+    return this.footballService.getMatchDay(query);
   }
 
   @Get('stats-bundle')
@@ -111,15 +104,8 @@ export class FootballController {
   })
   @ApiQuery({ name: 'league', required: false, description: 'League key e.g. EPL (default EPL)' })
   @ApiQuery({ name: 'season', required: false, description: 'Season start year e.g. 2025' })
-  async getStatsBundle(
-    @Query('league') league?: string,
-    @Query('season') season?: string,
-  ) {
-    const seasonNum = season ? parseInt(season, 10) : undefined;
-    return this.footballService.getStatsBundle({
-      league,
-      season: Number.isFinite(seasonNum) ? seasonNum : undefined,
-    });
+  async getStatsBundle(@Query() query: StatsBundleQueryDto) {
+    return this.footballService.getStatsBundle(query);
   }
 
   @Get('matches')
@@ -221,10 +207,9 @@ export class FootballController {
   @ApiQuery({ name: 'limit', required: false, description: 'Max H2H results', example: '10' })
   async getMatchH2h(
     @Param('id', ParseIntPipe) id: number,
-    @Query('limit') limit?: string,
+    @Query() query: H2hQueryDto,
   ): Promise<LiveMatchesResponseDto> {
-    const n = limit ? parseInt(limit, 10) : 10;
-    return this.footballService.getMatchH2h(id, Number.isFinite(n) ? n : 10);
+    return this.footballService.getMatchH2h(id, query.limit ?? 10);
   }
 
   @Get('teams/:teamId/matches')
@@ -286,12 +271,9 @@ export class FootballController {
   @ApiQuery({ name: 'league', required: false, description: 'League key e.g. EPL', example: 'EPL' })
   @ApiResponse({ status: 200, description: 'Team resolved successfully' })
   @ApiResponse({ status: 404, description: 'Team not found' })
-  async resolveTeam(
-    @Query('name') name: string,
-    @Query('league') league?: string,
-  ) {
+  async resolveTeam(@Query() query: ResolveTeamQueryDto) {
     return {
-      data: await this.footballService.resolveTeam(name, league),
+      data: await this.footballService.resolveTeam(query.name, query.league),
     };
   }
 
@@ -303,7 +285,7 @@ export class FootballController {
   })
   @ApiResponse({ status: 200, description: 'Team retrieved successfully' })
   @ApiParam({ name: 'teamId', description: 'Team ID (Football-Data.org)', example: 61 })
-  async getTeamById(@Param('teamId', ParseIntPipe) teamId: number): Promise<any> {
+  async getTeamById(@Param('teamId', ParseIntPipe) teamId: number): Promise<LiveMatchesResponseDto> {
     return this.footballService.getTeamById(teamId);
   }
 
@@ -321,7 +303,7 @@ export class FootballController {
     status: 500, 
     description: 'Internal server error' 
   })
-  async getLeagues(): Promise<any> {
+  async getLeagues(): Promise<LiveMatchesResponseDto> {
     return this.footballService.getLeagues();
   }
 
@@ -351,11 +333,8 @@ export class FootballController {
     description: 'Filter by season year',
     example: '2023'
   })
-  async getTeams(
-    @Query('league') leagueId?: number,
-    @Query('season') season?: number
-  ): Promise<any> {
-    return this.footballService.getTeams(leagueId, season);
+  async getTeams(@Query() query: TeamsQueryDto): Promise<LiveMatchesResponseDto> {
+    return this.footballService.getTeams(query.league, query.season);
   }
 
   @Get('standings/:leagueId/:season')
@@ -389,7 +368,7 @@ export class FootballController {
   async getStandings(
     @Param('leagueId', ParseIntPipe) leagueId: number,
     @Param('season', ParseIntPipe) season: number
-  ): Promise<any> {
+  ): Promise<LiveMatchesResponseDto> {
     return this.footballService.getStandings(leagueId, season);
   }
 
@@ -424,7 +403,7 @@ export class FootballController {
   async getTopScorers(
     @Param('leagueId', ParseIntPipe) leagueId: number,
     @Param('season', ParseIntPipe) season: number
-  ): Promise<any> {
+  ): Promise<LiveMatchesResponseDto> {
     return this.footballService.getTopScorers(leagueId, season);
   }
 
@@ -459,7 +438,7 @@ export class FootballController {
   async getTopAssists(
     @Param('leagueId', ParseIntPipe) leagueId: number,
     @Param('season', ParseIntPipe) season: number
-  ): Promise<any> {
+  ): Promise<LiveMatchesResponseDto> {
     return this.footballService.getTopAssists(leagueId, season);
   }
 }
