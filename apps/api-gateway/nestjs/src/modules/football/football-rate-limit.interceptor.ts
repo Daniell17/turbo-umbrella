@@ -1,10 +1,12 @@
 import {
   CallHandler,
+  HttpException,
+  HttpStatus,
   ExecutionContext,
   Injectable,
   NestInterceptor,
 } from '@nestjs/common';
-import { Observable, tap } from 'rxjs';
+import { Observable } from 'rxjs';
 import { Response } from 'express';
 import { FootballService } from './football.service';
 
@@ -21,6 +23,11 @@ export class FootballRateLimitInterceptor implements NestInterceptor {
     const req = context.switchToHttp().getRequest<{ ip?: string }>();
     const clientKey = req.ip ?? 'anonymous';
     const now = Date.now();
+
+    // Drop expired windows so the map cannot grow without bound.
+    if (gatewayCounts.size > 5_000) {
+      for (const [k, v] of gatewayCounts) if (now >= v.resetAt) gatewayCounts.delete(k);
+    }
 
     let gateway = gatewayCounts.get(clientKey);
     if (!gateway || now >= gateway.resetAt) {
@@ -41,6 +48,13 @@ export class FootballRateLimitInterceptor implements NestInterceptor {
     res.setHeader('X-Football-Api-Remaining', String(upstream.remaining));
     res.setHeader('X-Football-Api-Reset', String(upstream.reset));
 
-    return next.handle().pipe(tap(() => undefined));
+    // The limit was advertised but never enforced; reject once the window is used up.
+    if (gateway.count > GATEWAY_LIMIT) {
+      const retryAfter = Math.max(1, Math.ceil((gateway.resetAt - now) / 1000));
+      res.setHeader('Retry-After', String(retryAfter));
+      throw new HttpException({ statusCode: 429, message: 'Too many requests. Slow down.', retryAfter }, HttpStatus.TOO_MANY_REQUESTS);
+    }
+
+    return next.handle();
   }
 }

@@ -4,6 +4,8 @@ import { JwtService } from '@nestjs/jwt';
 import { AuthService } from '../../src/modules/auth/auth.service';
 import { PrismaService } from '../../src/common/prisma/prisma.service';
 import { TestUtils } from '../utils/test-utils';
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
+import { EmailService } from '../../src/common/email/email.service';
 
 describe('AuthService', () => {
   let service: AuthService;
@@ -20,6 +22,8 @@ describe('AuthService', () => {
           verify: jest.fn(() => ({ sub: 'user-id-1', type: 'access' })),
         },
       },
+      { provide: EmailService, useValue: { send: jest.fn(), sendVerificationEmail: jest.fn(), sendPasswordResetEmail: jest.fn() } },
+      { provide: CACHE_MANAGER, useValue: { get: jest.fn(), set: jest.fn(), del: jest.fn() } },
     ]);
 
     service = module.get<AuthService>(AuthService);

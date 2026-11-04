@@ -41,8 +41,8 @@ export class FootballDataIngestionService {
 
   async syncLeagueScorers(league: LeagueDefinition, season?: number) {
     const seasonYear = this.getSeasonYear(season);
-    const data = await this.football.getTopScorers(league.legacyLeagueId, seasonYear);
-    const scorers = (data?.response ?? []) as FootballDataScorer[];
+    // Raw upstream rows: the normalized /top-scorers shape nests goals under statistics[].
+    const scorers: FootballDataScorer[] = await this.football.getScorersRaw(league.legacyLeagueId, seasonYear, 50);
 
     const rows: PlayerStatRow[] = scorers
       .filter((s) => s.player?.name)
@@ -107,41 +107,22 @@ export class FootballDataIngestionService {
 
   async syncLeagueMatches(league: LeagueDefinition, season?: number) {
     const seasonYear = this.getSeasonYear(season);
-    const data = await this.football.getClubsSearch(league.name);
-    const teams = (data?.data ?? []) as Array<{ id?: number; name?: string }>;
-
-    const matchRows: MatchStatRow[] = [];
-    for (const team of teams.slice(0, 5)) {
-      if (!team.id) continue;
-      try {
-        const matches = await this.football.getTeamMatches(team.id, { season: String(seasonYear) });
-        const list = (matches?.response ?? []) as Array<{
-          id?: number;
-          utcDate?: string;
-          homeTeam?: { name?: string };
-          awayTeam?: { name?: string };
-          score?: { fullTime?: { home?: number; away?: number } };
-        }>;
-        for (const m of list) {
-          if (!m.id) continue;
-          matchRows.push({
-            externalId: `fd_match_${m.id}`,
-            competition: league.name,
-            season: String(seasonYear),
-            homeTeam: m.homeTeam?.name ?? 'Home',
-            awayTeam: m.awayTeam?.name ?? 'Away',
-            homeGoals: m.score?.fullTime?.home,
-            awayGoals: m.score?.fullTime?.away,
-            playedAt: m.utcDate ? new Date(m.utcDate) : undefined,
-            metrics: {},
-            source: 'football-data',
-          });
-        }
-      } catch {
-        /* skip team on error */
-      }
-      await sleep(500);
-    }
+    // One competition-wide request instead of searching clubs by league name and fetching each team.
+    const list = await this.football.getCompetitionMatchesRaw(league.legacyLeagueId, seasonYear);
+    const matchRows: MatchStatRow[] = list
+      .filter((m) => m.id != null)
+      .map((m) => ({
+        externalId: `fd_match_${m.id}`,
+        competition: league.name,
+        season: String(seasonYear),
+        homeTeam: m.homeTeam?.name ?? 'Home',
+        awayTeam: m.awayTeam?.name ?? 'Away',
+        homeGoals: m.score?.fullTime?.home ?? undefined,
+        awayGoals: m.score?.fullTime?.away ?? undefined,
+        playedAt: m.utcDate ? new Date(m.utcDate) : undefined,
+        metrics: {},
+        source: 'football-data',
+      }));
 
     const { synced } = await this.matchStats.upsertBatch(matchRows);
     return { league: league.key, season: seasonYear, matches: matchRows.length, synced };

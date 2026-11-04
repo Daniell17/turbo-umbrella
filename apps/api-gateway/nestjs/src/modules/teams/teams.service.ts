@@ -371,7 +371,9 @@ export class TeamsService {
       const teamsResponse = await this.footballService.getTeams();
 
       if (teamsResponse?.response?.length) {
-        const matchingTeam = teamsResponse.response.find((t: any) =>
+        type ApiTeam = { name?: string; logo?: string; crest?: string; logoUrl?: string; league?: string | { name?: string }; country?: string | { name?: string }; team?: ApiTeam };
+        const list = teamsResponse.response as unknown as ApiTeam[];
+        const matchingTeam = list.find((t) =>
           (t?.name ?? t?.team?.name ?? '')
             .toLowerCase()
             .includes(team.name.toLowerCase()),
@@ -383,8 +385,8 @@ export class TeamsService {
             where: { id: teamId },
             data: {
               logoUrl: apiTeam.logo ?? apiTeam.crest ?? apiTeam.logoUrl ?? team.logoUrl,
-              league: apiTeam.league?.name ?? apiTeam.league ?? team.league,
-              country: apiTeam.country?.name ?? apiTeam.country ?? team.country,
+              league: (typeof apiTeam.league === 'string' ? apiTeam.league : apiTeam.league?.name) ?? team.league,
+              country: (typeof apiTeam.country === 'string' ? apiTeam.country : apiTeam.country?.name) ?? team.country,
               updatedAt: new Date(),
             },
           });
