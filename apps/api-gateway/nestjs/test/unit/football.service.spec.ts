@@ -75,3 +75,32 @@ describe('FootballService', () => {
     await expect(svc.getStandings(12345, 2026)).rejects.toMatchObject({ status: 400 });
   });
 });
+
+describe('query DTO compatibility with the web app', () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { plainToInstance } = require('class-transformer');
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { validateSync } = require('class-validator');
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const dto = require('../../src/modules/football/dto/football.dto');
+  const errors = (cls: unknown, q: Record<string, string>) =>
+    validateSync(plainToInstance(cls as never, q, { enableImplicitConversion: true }), { whitelist: true, forbidNonWhitelisted: true }).length;
+
+  it('accepts every query shape the frontend sends', () => {
+    expect(errors(dto.TeamsQueryDto, { limit: '100' })).toBe(0);
+    expect(errors(dto.GetMatchesByDateQueryDto, { date: '2026-11-04', league: '39', season: '2026', timezone: 'Europe/Budapest' })).toBe(0);
+    expect(errors(dto.GetMatchesByDateQueryDto, { date: '2026-11-04', dateTo: '2026-11-10', timezone: 'America/Argentina/Buenos_Aires' })).toBe(0);
+    expect(errors(dto.GetTeamMatchesQueryDto, { last: '12' })).toBe(0);
+    expect(errors(dto.GetTeamMatchesQueryDto, { season: '2026' })).toBe(0);
+    expect(errors(dto.H2hQueryDto, { limit: '5' })).toBe(0);
+    expect(errors(dto.MatchDayQueryDto, { league: '39', season: '2026' })).toBe(0);
+    expect(errors(dto.StatsBundleQueryDto, { league: 'EPL', season: '2026' })).toBe(0);
+    expect(errors(dto.ResolveTeamQueryDto, { name: 'Arsenal', league: 'EPL' })).toBe(0);
+  });
+
+  it('rejects malformed input', () => {
+    expect(errors(dto.GetMatchesByDateQueryDto, { date: 'bad' })).toBeGreaterThan(0);
+    expect(errors(dto.GetMatchesByDateQueryDto, { league: 'PL/../x' })).toBeGreaterThan(0);
+    expect(errors(dto.GetTeamMatchesQueryDto, { last: '50' })).toBeGreaterThan(0);
+  });
+});

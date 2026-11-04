@@ -238,6 +238,9 @@ export class StatsBundleQueryDto {
 }
 
 export class TeamsQueryDto {
+  /** Sent by the web app (/players, export modal); caps the list size. */
+  @LimitField(200) limit?: number;
+
   @ApiPropertyOptional({ example: 39 })
   @IsOptional()
   @Type(() => Number)
