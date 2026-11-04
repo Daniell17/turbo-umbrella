@@ -49,7 +49,8 @@ def cosine(a, b):
     return num / (da * db) if da and db else 0
 
 def process_match(m):
-    ev = get(f"events/{m['match_id']}.json")
+    # Drop penalty shoot-outs (period 5): they are not open play and would inflate shots/xG/goals.
+    ev = [e for e in get(f"events/{m['match_id']}.json") if e.get("period", 1) < 5]
     home, away = m["home_team"]["home_team_name"], m["away_team"]["away_team_name"]
     teams = [home, away]
     T = {t: defaultdict(float) for t in teams}
