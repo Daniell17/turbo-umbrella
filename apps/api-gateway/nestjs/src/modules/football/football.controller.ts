@@ -334,7 +334,7 @@ export class FootballController {
     example: '2023'
   })
   async getTeams(@Query() query: TeamsQueryDto): Promise<LiveMatchesResponseDto> {
-    return this.footballService.getTeams(query.league, query.season);
+    return this.footballService.getTeams(query.league, query.season, query.limit);
   }
 
   @Get('standings/:leagueId/:season')

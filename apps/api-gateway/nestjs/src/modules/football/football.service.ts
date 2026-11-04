@@ -377,13 +377,14 @@ export class FootballService {
     return { data: list };
   }
 
-  async getTeams(leagueId?: number, season?: number): Promise<LiveMatchesResponseDto> {
+  async getTeams(leagueId?: number, season?: number, limit?: number): Promise<LiveMatchesResponseDto> {
     const lid = leagueId != null ? Number(leagueId) : 39;
     const sec = season ?? seasonStartYear();
     const code = competitionCode(lid);
     if (!code) return this.toLiveResponse([], { league: lid, season: sec });
     const data = await this.requestOr<FdTeamList>(`/competitions/${code}/teams?season=${sec}`, { teams: [] }, 86_400);
-    const normalized = (data.teams ?? []).map((t) => ({
+    const teams = limit ? (data.teams ?? []).slice(0, limit) : data.teams ?? [];
+    const normalized = teams.map((t) => ({
       id: t.id,
       name: t.name ?? t.shortName,
       logo: t.crest ?? t.emblem,
