@@ -37,6 +37,10 @@ model User {
   adviceSessions AdviceSession[]
   organizationMemberships OrganizationMember[]
   createdApiKeys ApiKey[] @relation("ApiKeyCreator")
+  openShortlist OpenDataShortlistItem[]
+  scoutingReports ScoutingReport[]
+  scoutNotes ScoutNote[]
+  tagDatasets TagDataset[]
 
   @@map("users")
 }
@@ -426,6 +430,82 @@ model RecruitmentShortlistItem {
   @@map("recruitment_shortlist_items")
 }
 
+/// StatsBomb open-data shortlist. Not tied to warehouse PlayerSeasonStats.
+model OpenDataShortlistItem {
+  id            String   @id @default(uuid()) @db.Uuid
+  userId        String   @map("user_id") @db.Uuid
+  setKey        String   @map("set_key")
+  playerId      Int      @map("player_id")
+  name          String
+  team          String
+  positionGroup String   @map("position_group")
+  note          String?
+  addedAt       DateTime @default(now()) @map("added_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, setKey, playerId])
+  @@index([userId])
+  @@map("open_data_shortlist_items")
+}
+
+model ScoutingReport {
+  id             String   @id @default(uuid()) @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  playerId       Int      @map("player_id")
+  dataSet        String   @map("data_set")
+  playerName     String   @map("player_name")
+  team           String?
+  position       String?
+  overall        Int
+  potential      Int?
+  ratings        Json
+  recommendation String
+  strengths      String?
+  weaknesses     String?
+  notes          String?
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, dataSet, playerId])
+  @@map("scouting_reports")
+}
+
+/// Tagged-match export (match meta + events) stored for a user or their organization.
+model TagDataset {
+  id             String   @id @default(uuid()) @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  organizationId String?  @map("organization_id") @db.Uuid
+  name           String
+  schemaVersion  String   @default("pitchside.tag-dataset.v1") @map("schema_version")
+  payload        Json
+  eventCount     Int      @map("event_count")
+  createdAt      DateTime @default(now()) @map("created_at")
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([organizationId])
+  @@map("tag_datasets")
+}
+
+/// Free-form notes: report drafts, match notes, and other scout text.
+model ScoutNote {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  scope     String
+  refKey    String   @map("ref_key")
+  body      String
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, scope, refKey])
+  @@index([userId])
+  @@map("scout_notes")
+}
+
 model OppositionReport {
   id          String   @id @default(uuid()) @db.Uuid
   userId      String   @map("user_id") @db.Uuid
@@ -499,6 +579,7 @@ model Organization {
   members     OrganizationMember[]
   apiKeys     ApiKey[]
   analyses    Analysis[]
+  tagDatasets TagDataset[]
 
   @@map("organizations")
 }

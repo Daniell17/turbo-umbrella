@@ -7,6 +7,7 @@ import {
   NestInterceptor,
 } from '@nestjs/common';
 import { Observable } from 'rxjs';
+import { tap } from 'rxjs/operators';
 import { Response } from 'express';
 import { FootballService } from './football.service';
 
@@ -20,7 +21,8 @@ export class FootballRateLimitInterceptor implements NestInterceptor {
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
     const res = context.switchToHttp().getResponse<Response>();
-    const req = context.switchToHttp().getRequest<{ ip?: string }>();
+    const req = context.switchToHttp().getRequest<{ ip?: string; method?: string }>();
+    const cacheGet = (req.method ?? 'GET').toUpperCase() === 'GET';
     const clientKey = req.ip ?? 'anonymous';
     const now = Date.now();
 
@@ -55,6 +57,12 @@ export class FootballRateLimitInterceptor implements NestInterceptor {
       throw new HttpException({ statusCode: 429, message: 'Too many requests. Slow down.', retryAfter }, HttpStatus.TOO_MANY_REQUESTS);
     }
 
-    return next.handle();
+    return next.handle().pipe(
+      tap(() => {
+        if (cacheGet && !res.headersSent && !res.getHeader('Cache-Control')) {
+          res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+        }
+      }),
+    );
   }
 }

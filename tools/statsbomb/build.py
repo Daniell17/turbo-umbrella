@@ -1,24 +1,29 @@
 #!/usr/bin/env python3
 """Build compact JSON aggregates from StatsBomb Open Data.
 
-Downloads events for a few competition-seasons, computes team style profiles
-(DNA v2), player per-90 stats with position-group percentiles, and per-match
-shot maps. Output is static JSON served by the frontend (read-only at runtime,
-no paid hosting). Data: StatsBomb Open Data (attribution required).
+Reads tools/statsbomb/competitions.json (the StatsBomb open-data catalogue).
+By default only rows with aggregate:true are downloaded — the seasons whose
+JSON is already served by the frontend. Pass --all to build every competition
+in the catalogue (large download).
 
-Usage: python3 build.py OUT_DIR [CACHE_DIR]
+Computes team style profiles, player per-90 stats with position-group
+percentiles, and per-match shot maps. Penalty shoot-out kicks are stored
+separately and are not counted in open-play xG.
+
+Output is static JSON served by the frontend. Data: StatsBomb Open Data.
+Credit "Data: StatsBomb Open Data" and link the licence in competitions.json.
+
+Usage: python3 build.py OUT_DIR [CACHE_DIR] [--all]
 """
 import json, math, os, sys, urllib.request, concurrent.futures as cf
 from collections import defaultdict, Counter
 
 RAW = "https://raw.githubusercontent.com/statsbomb/open-data/master/data"
-SETS = [
-    {"key": "pl-2015-16", "competition_id": 2, "season_id": 27, "label": "Premier League 2015/16", "min_minutes": 900},
-    {"key": "wc-2022", "competition_id": 43, "season_id": 106, "label": "FIFA World Cup 2022", "min_minutes": 270},
-    {"key": "euro-2024", "competition_id": 55, "season_id": 282, "label": "UEFA Euro 2024", "min_minutes": 270},
-]
-OUT = sys.argv[1]
-CACHE = sys.argv[2] if len(sys.argv) > 2 else "/tmp/sb-cache"
+_ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
+if not _ARGS:
+    raise SystemExit("Usage: python3 build.py OUT_DIR [CACHE_DIR] [--all]")
+OUT = _ARGS[0]
+CACHE = _ARGS[1] if len(_ARGS) > 1 else "/tmp/sb-cache"
 os.makedirs(CACHE, exist_ok=True)
 
 def get(path):
@@ -48,9 +53,36 @@ def cosine(a, b):
     num = sum(x*y for x, y in zip(a, b)); da = math.sqrt(sum(x*x for x in a)); db = math.sqrt(sum(y*y for y in b))
     return num / (da * db) if da and db else 0
 
+def catalog_sets():
+    """Competitions to build. aggregate:true unless --all is passed."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "competitions.json"), encoding="utf-8") as fh:
+        catalog = json.load(fh)
+    rows = catalog["competitions"]
+    chosen = rows if "--all" in sys.argv else [c for c in rows if c.get("aggregate")]
+    if not chosen:
+        raise SystemExit("No competitions selected. Mark aggregate:true in competitions.json or pass --all.")
+    return chosen
+
+def shootout_kicks(raw):
+    kicks = []
+    for e in raw:
+        if e.get("period", 1) < 5 or e.get("type", {}).get("name") != "Shot":
+            continue
+        sh = e.get("shot") or {}
+        p = e.get("player")
+        kicks.append({
+            "team": (e.get("team") or {}).get("name"),
+            "player": p.get("name") if p else None,
+            "outcome": (sh.get("outcome") or {}).get("name"),
+        })
+    return kicks
+
 def process_match(m):
-    # Drop penalty shoot-outs (period 5): they are not open play and would inflate shots/xG/goals.
-    ev = [e for e in get(f"events/{m['match_id']}.json") if e.get("period", 1) < 5]
+    # Drop penalty shoot-outs (period 5) from open-play totals. They are kept on match["shootout"].
+    raw = get(f"events/{m['match_id']}.json")
+    ev = [e for e in raw if e.get("period", 1) < 5]
+    shootout = shootout_kicks(raw)
     home, away = m["home_team"]["home_team_name"], m["away_team"]["away_team_name"]
     teams = [home, away]
     T = {t: defaultdict(float) for t in teams}
@@ -160,6 +192,7 @@ def process_match(m):
         "id": m["match_id"], "date": m["match_date"], "home": home, "away": away,
         "score": [m["home_score"], m["away_score"]], "stage": m.get("competition_stage", {}).get("name"),
         "stats": {t: {k: round(v, 3) for k, v in summary[t].items()} for t in teams}, "shots": out_shots,
+        "shootout": shootout,
     }
     return match, summary, players
 
@@ -219,14 +252,15 @@ def build_set(cfg):
 def main():
     os.makedirs(os.path.join(OUT, "matches"), exist_ok=True)
     index = {"source": "StatsBomb Open Data", "license": "https://github.com/statsbomb/open-data/blob/master/LICENSE.pdf", "style_keys": STYLE_KEYS, "player_keys": PLAYER_KEYS + ["pass_pct"], "sets": []}
-    for cfg in SETS:
+    for cfg in catalog_sets():
         teams, players, matches = build_set(cfg)
         json.dump({"set": cfg["key"], "label": cfg["label"], "teams": teams}, open(os.path.join(OUT, f"teams-{cfg['key']}.json"), "w"), separators=(",", ":"))
         json.dump({"set": cfg["key"], "label": cfg["label"], "min_minutes": cfg["min_minutes"], "players": players}, open(os.path.join(OUT, f"players-{cfg['key']}.json"), "w"), separators=(",", ":"))
         for m in matches:
             json.dump({**m, "set": cfg["key"], "label": cfg["label"]}, open(os.path.join(OUT, "matches", f"{m['id']}.json"), "w"), separators=(",", ":"))
-        index["sets"].append({**cfg, "teams": len(teams), "players": len(players),
-                              "matches": [{"id": m["id"], "date": m["date"], "home": m["home"], "away": m["away"], "score": m["score"], "stage": m["stage"]} for m in matches]})
+        index["sets"].append({**{k: cfg[k] for k in ("key", "competition_id", "season_id", "label", "min_minutes")},
+                              "teams": len(teams), "players": len(players),
+                              "matches": [{"id": m["id"], "date": m["date"], "home": m["home"], "away": m["away"], "score": m["score"], "stage": m["stage"], "has_shootout": bool(m.get("shootout"))} for m in matches]})
         print(cfg["key"], len(matches), "matches", len(teams), "teams", len(players), "players", flush=True)
     json.dump(index, open(os.path.join(OUT, "index.json"), "w"), separators=(",", ":"))
 

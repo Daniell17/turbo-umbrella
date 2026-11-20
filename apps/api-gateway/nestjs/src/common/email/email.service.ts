@@ -58,7 +58,7 @@ export class EmailService {
     return (
       this.config.get<string>('email.from') ||
       process.env.EMAIL_FROM ||
-      'Football Analysis <onboarding@resend.dev>'
+      'Pitchside <support@pitchside.app>'
     );
   }
 

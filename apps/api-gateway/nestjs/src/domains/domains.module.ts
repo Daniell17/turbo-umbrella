@@ -23,6 +23,8 @@ import { WebSocketModule } from '../modules/websocket/websocket.module';
 import { QStashModule } from '../modules/qstash/qstash.module';
 import { UsersModule } from '../modules/users/users.module';
 import { OrganizationsModule } from '../modules/organizations/organizations.module';
+import { AssistantModule } from '../modules/assistant/assistant.module';
+import { DatasetsModule } from '../modules/datasets/datasets.module';
 
 @Module({
   imports: [
@@ -50,6 +52,8 @@ import { OrganizationsModule } from '../modules/organizations/organizations.modu
     QStashModule,
     UsersModule,
     OrganizationsModule,
+    AssistantModule,
+    DatasetsModule,
   ],
   exports: [
     AuthModule,

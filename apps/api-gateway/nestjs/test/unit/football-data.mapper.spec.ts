@@ -5,6 +5,7 @@ import {
   cardKind,
   clampMatchDateTo,
   competitionCode,
+  attachVenueSplits,
   extractStandingsTable,
   isIsoDay,
   mapStatus,
@@ -157,6 +158,18 @@ describe('football-data.mapper', () => {
       expect(extractStandingsTable(groups)[0].team?.name).toBe('Arsenal');
       expect(extractStandingsTable({ standings: groups })[0].team?.name).toBe('Arsenal');
       expect(extractStandingsTable(null)).toEqual([]);
+    });
+    it('copies HOME and AWAY tables onto TOTAL so the splits add up', () => {
+      const groups = attachVenueSplits([
+        { type: 'HOME', table: [{ team: { id: 57, name: 'Arsenal' }, playedGames: 6, won: 4, draw: 1, lost: 1, goalsFor: 10, goalsAgainst: 4 }] },
+        { type: 'TOTAL', table: [{ team: { id: 57, name: 'Arsenal' }, playedGames: 10, won: 6, draw: 2, lost: 2, goalsFor: 16, goalsAgainst: 8 }] },
+        { type: 'AWAY', table: [{ team: { id: 57, name: 'Arsenal' }, playedGames: 4, won: 2, draw: 1, lost: 1, goalsFor: 6, goalsAgainst: 4 }] },
+      ]);
+      expect(groups[0].type).toBe('TOTAL');
+      const team = groups[0].table?.[0];
+      expect(team?.home?.played).toBe(6);
+      expect(team?.away?.played).toBe(4);
+      expect((team?.home?.played ?? 0) + (team?.away?.played ?? 0)).toBe(team?.playedGames);
     });
     it('summarizes top and bottom slices', () => {
       const table = Array.from({ length: 20 }, (_, i) => row(20 - i, `T${20 - i}`, i));

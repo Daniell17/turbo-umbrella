@@ -3,6 +3,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export enum NotificationType {
   ANALYSIS_COMPLETE = 'analysis_complete',
+  ANALYSIS_FAILED = 'analysis_failed',
   COLLABORATION_INVITE = 'collaboration_invite',
   SYSTEM_ALERT = 'system_alert',
   COMMENT_REPLY = 'comment_reply',

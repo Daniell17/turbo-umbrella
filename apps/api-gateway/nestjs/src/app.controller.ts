@@ -22,7 +22,7 @@ export class AppController {
   @ApiOperation({ summary: 'API Information' })
   async getApiInfo() {
     return {
-      name: 'Football Tactical Analysis Gateway',
+      name: 'Pitchside API',
       version: '1.0.0',
       description: 'API for football match analysis and simulation',
       documentation: '/api/docs',

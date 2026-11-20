@@ -73,7 +73,7 @@ export class NotificationsController {
   @ApiOperation({ summary: 'Get all notifications for the authenticated user' })
   @ApiQuery({ name: 'skip', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
-  @ApiQuery({ name: 'type', required: false, enum: ['analysis_complete', 'collaboration_invite', 'system_alert', 'comment_reply', 'analysis_shared', 'match_alert'] })
+  @ApiQuery({ name: 'type', required: false, enum: ['analysis_complete', 'analysis_failed', 'collaboration_invite', 'system_alert', 'comment_reply', 'analysis_shared', 'match_alert'] })
   @ApiQuery({ name: 'unreadOnly', required: false, type: Boolean })
   @ApiResponse({ status: 200, description: 'Notifications retrieved successfully' })
   async findAll(@Request() req, @Query() query: NotificationQueryDto) {

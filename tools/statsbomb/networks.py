@@ -40,6 +40,8 @@ def short(pid, name):
 def team_match(ev, team):
     xi = next(e for e in ev if e["type"]["name"] == "Starting XI" and e["team"]["name"] == team)
     players = {p["player"]["id"]: {"id": p["player"]["id"], "name": p["player"]["name"], "pos": p["position"]["name"], "jersey": p["jersey_number"]} for p in xi["tactics"]["lineup"]}
+    # Minute sentinel meaning "no substitution yet", not a player cap. The first sub, red card
+    # or this ceiling (extra time) ends the stable starting XI used for the network.
     cut = 200
     for e in ev:
         if e["team"]["name"] == team and (e["type"]["name"] == "Substitution" or "Red Card" in json.dumps(e.get("foul_committed", {}) | e.get("bad_behaviour", {}))):

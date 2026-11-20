@@ -1,4 +1,5 @@
 import { 
+  BadRequestException,
   Controller, 
   Get, 
   Post, 
@@ -7,6 +8,7 @@ import {
   Body, 
   Param, 
   Query, 
+  UseFilters,
   UseGuards,
   Request,
   ParseUUIDPipe,
@@ -17,9 +19,18 @@ import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiQuery } from '@ne
 import { TeamsService } from './teams.service';
 import { CreateTeamDto, UpdateTeamDto } from './dto/team.dto';
 import { JwtAuthGuard } from '../auth/guards/auth.guards';
+import { TeamPersistenceExceptionFilter } from './team-persistence.filter';
+
+const teamUuidPipe = new ParseUUIDPipe({
+  exceptionFactory: () =>
+    new BadRequestException(
+      'Team id must be a UUID. Numeric Football-Data club ids are available at /football/teams/:id.',
+    ),
+});
 
 @ApiTags('Teams')
 @Controller('teams')
+@UseFilters(TeamPersistenceExceptionFilter)
 export class TeamsController {
   constructor(private readonly teamsService: TeamsService) {}
 
@@ -59,9 +70,13 @@ export class TeamsController {
   @ApiOperation({ summary: 'Compare multiple teams (Auth Required)' })
   @ApiResponse({ status: 200, description: 'Teams compared successfully' })
   @ApiResponse({ status: 400, description: 'At least 2 teams required' })
-  async compareTeams(@Body() body: { teamIds: string[] }) {
+  async compareTeams(@Body() body: { teamIds?: unknown }) {
+    const teamIds = body?.teamIds;
+    if (!Array.isArray(teamIds) || !teamIds.every((id): id is string => typeof id === 'string')) {
+      throw new BadRequestException('teamIds must be an array of team UUIDs');
+    }
     return {
-      data: await this.teamsService.compareTeams(body.teamIds),
+      data: await this.teamsService.compareTeams(teamIds),
     };
   }
 
@@ -69,7 +84,7 @@ export class TeamsController {
   @ApiOperation({ summary: 'Get team details (Public)' })
   @ApiResponse({ status: 200, description: 'Team retrieved successfully' })
   @ApiResponse({ status: 404, description: 'Team not found' })
-  async findOne(@Param('id', ParseUUIDPipe) id: string) {
+  async findOne(@Param('id', teamUuidPipe) id: string) {
     return await this.teamsService.findOne(id);
   }
 
@@ -82,7 +97,7 @@ export class TeamsController {
   @ApiResponse({ status: 404, description: 'Team not found' })
   @ApiResponse({ status: 403, description: 'Not authorized to update this team' })
   async update(
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('id', teamUuidPipe) id: string,
     @Body() updateTeamDto: UpdateTeamDto,
     @Request() req,
   ) {
@@ -98,7 +113,7 @@ export class TeamsController {
   @ApiResponse({ status: 401, description: 'Unauthorized' })
   @ApiResponse({ status: 404, description: 'Team not found' })
   @ApiResponse({ status: 403, description: 'Not authorized to delete this team' })
-  async remove(@Param('id', ParseUUIDPipe) id: string, @Request() req) {
+  async remove(@Param('id', teamUuidPipe) id: string, @Request() req) {
     return await this.teamsService.remove(id, req.user.id, req.user.role);
   }
 
@@ -110,7 +125,7 @@ export class TeamsController {
   @ApiResponse({ status: 200, description: 'Team players retrieved successfully' })
   @ApiResponse({ status: 404, description: 'Team not found' })
   async getTeamPlayers(
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('id', teamUuidPipe) id: string,
     @Query('skip') skip?: string,
     @Query('limit') limit?: string,
     @Query('position') position?: string,
@@ -129,7 +144,7 @@ export class TeamsController {
   @ApiOperation({ summary: 'Get team statistics (Public)' })
   @ApiResponse({ status: 200, description: 'Team statistics retrieved successfully' })
   @ApiResponse({ status: 404, description: 'Team not found' })
-  async getTeamStatistics(@Param('id', ParseUUIDPipe) id: string) {
+  async getTeamStatistics(@Param('id', teamUuidPipe) id: string) {
     return {
       data: await this.teamsService.getTeamStatistics(id),
     };
@@ -139,7 +154,7 @@ export class TeamsController {
   @ApiOperation({ summary: 'Get team performance metrics (Public)' })
   @ApiResponse({ status: 200, description: 'Performance metrics retrieved successfully' })
   @ApiResponse({ status: 404, description: 'Team not found' })
-  async getTeamPerformanceMetrics(@Param('id', ParseUUIDPipe) id: string) {
+  async getTeamPerformanceMetrics(@Param('id', teamUuidPipe) id: string) {
     return {
       data: await this.teamsService.getTeamPerformanceMetrics(id),
     };
@@ -151,7 +166,7 @@ export class TeamsController {
   @ApiOperation({ summary: 'Get team analytics dashboard (Auth Required)' })
   @ApiResponse({ status: 200, description: 'Analytics dashboard retrieved successfully' })
   @ApiResponse({ status: 404, description: 'Team not found' })
-  async getAnalyticsDashboard(@Param('id', ParseUUIDPipe) id: string, @Request() req) {
+  async getAnalyticsDashboard(@Param('id', teamUuidPipe) id: string, @Request() req) {
     return {
       data: await this.teamsService.getAnalyticsDashboard(id, req.user.id, req.user.role),
     };
@@ -164,7 +179,7 @@ export class TeamsController {
   @ApiOperation({ summary: 'Sync team with Football API (Auth Required)' })
   @ApiResponse({ status: 200, description: 'Team synced successfully' })
   @ApiResponse({ status: 404, description: 'Team not found' })
-  async syncWithFootballAPI(@Param('id', ParseUUIDPipe) id: string) {
+  async syncWithFootballAPI(@Param('id', teamUuidPipe) id: string) {
     return {
       message: 'Team synced successfully',
       data: await this.teamsService.syncWithFootballAPI(id),

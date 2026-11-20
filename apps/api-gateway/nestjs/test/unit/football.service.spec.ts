@@ -70,6 +70,14 @@ describe('FootballService', () => {
     expect(svc.getUpstreamRateLimitStatus().remaining).toBe(0);
   });
 
+  it('caches an upstream 429 and does not call Football-Data again', async () => {
+    const get = jest.fn(() => throwError(() => ({ message: 'rl', response: { status: 429, headers: { 'retry-after': '30' } } })));
+    const { svc } = build(get);
+    await expect(svc.getLiveMatches()).rejects.toBeInstanceOf(HttpException);
+    await expect(svc.getLiveMatches()).rejects.toBeInstanceOf(HttpException);
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
   it('rejects unsupported standings leagues with 400', async () => {
     const { svc } = build(jest.fn());
     await expect(svc.getStandings(12345, 2026)).rejects.toMatchObject({ status: 400 });

@@ -50,8 +50,8 @@ export class RecruitmentService {
     const names = body.player_names ?? [];
     const total = ids.length + names.length;
 
-    if (total < 2 || total > 3) {
-      throw new BadRequestException('Provide 2–3 players via player_ids and/or player_names');
+    if (total < 2 || total > 4) {
+      throw new BadRequestException('Provide 2–4 players via player_ids and/or player_names');
     }
 
     const resolved: Awaited<ReturnType<typeof this.prisma.playerSeasonStats.findUnique>>[] = [];
@@ -301,5 +301,235 @@ export class RecruitmentService {
 
     await this.prisma.recruitmentShortlistItem.delete({ where: { id: itemId } });
     return { message: 'Player removed from shortlist' };
+  }
+
+  private cleanOpenItem(raw: unknown) {
+    const row = (raw ?? {}) as Record<string, unknown>;
+    const setKey = String(row.set ?? row.setKey ?? '');
+    const playerId = Number(row.id ?? row.playerId);
+    const name = String(row.name ?? '').trim();
+    const team = String(row.team ?? '').trim();
+    const positionGroup = String(row.group ?? row.positionGroup ?? '').trim();
+    if (!/^[a-z0-9-]{1,64}$/.test(setKey)) {
+      throw new BadRequestException('Invalid competition key');
+    }
+    if (!Number.isInteger(playerId) || playerId <= 0) {
+      throw new BadRequestException('Invalid player id');
+    }
+    if (!name || name.length > 160 || team.length > 160) {
+      throw new BadRequestException('Name and team are required');
+    }
+    const note = row.note == null || row.note === '' ? null : String(row.note).slice(0, 4000);
+    const added = row.addedAt ? new Date(String(row.addedAt)) : new Date();
+    return {
+      setKey,
+      playerId,
+      name,
+      team,
+      positionGroup: positionGroup.slice(0, 16) || 'MF',
+      note,
+      addedAt: Number.isNaN(added.getTime()) ? new Date() : added,
+    };
+  }
+
+  private toOpen(row: {
+    id: string;
+    setKey: string;
+    playerId: number;
+    name: string;
+    team: string;
+    positionGroup: string;
+    note: string | null;
+    addedAt: Date;
+  }) {
+    return {
+      id: row.playerId,
+      recordId: row.id,
+      set: row.setKey,
+      name: row.name,
+      team: row.team,
+      group: row.positionGroup,
+      note: row.note ?? undefined,
+      addedAt: row.addedAt.toISOString(),
+    };
+  }
+
+  async listOpenShortlist(userId: string) {
+    const rows = await this.prisma.openDataShortlistItem.findMany({
+      where: { userId },
+      orderBy: { addedAt: 'asc' },
+    });
+    return { items: rows.map((r) => this.toOpen(r)) };
+  }
+
+  async replaceOpenShortlist(userId: string, items: unknown) {
+    if (!Array.isArray(items) || items.length > 200) {
+      throw new BadRequestException('items must be an array of at most 200 players');
+    }
+    const clean = items.map((item) => this.cleanOpenItem(item));
+    await this.prisma.$transaction(async (tx) => {
+      await tx.openDataShortlistItem.deleteMany({ where: { userId } });
+      if (clean.length) {
+        await tx.openDataShortlistItem.createMany({
+          data: clean.map((c) => ({ ...c, userId })),
+        });
+      }
+    });
+    return this.listOpenShortlist(userId);
+  }
+
+  async upsertOpenShortlist(userId: string, raw: unknown) {
+    const c = this.cleanOpenItem(raw);
+    const row = await this.prisma.openDataShortlistItem.upsert({
+      where: { userId_setKey_playerId: { userId, setKey: c.setKey, playerId: c.playerId } },
+      create: { ...c, userId },
+      update: { name: c.name, team: c.team, positionGroup: c.positionGroup, note: c.note },
+    });
+    return this.toOpen(row);
+  }
+
+  async removeOpenShortlist(userId: string, setKey: string, playerId: number) {
+    await this.prisma.openDataShortlistItem.deleteMany({ where: { userId, setKey, playerId } });
+    return { message: 'Removed from shortlist' };
+  }
+
+  private toReport(row: {
+    id: string;
+    userId: string;
+    playerId: number;
+    dataSet: string;
+    playerName: string;
+    team: string | null;
+    position: string | null;
+    overall: number;
+    potential: number | null;
+    ratings: unknown;
+    recommendation: string;
+    strengths: string | null;
+    weaknesses: string | null;
+    notes: string | null;
+    createdAt: Date;
+    updatedAt: Date;
+  }) {
+    return {
+      id: row.id,
+      owner_id: row.userId,
+      player_id: row.playerId,
+      player_name: row.playerName,
+      data_set: row.dataSet,
+      team: row.team,
+      position: row.position,
+      overall: row.overall,
+      potential: row.potential,
+      ratings: (row.ratings as Record<string, number>) ?? {},
+      recommendation: row.recommendation,
+      strengths: row.strengths,
+      weaknesses: row.weaknesses,
+      notes: row.notes,
+      created_at: row.createdAt.toISOString(),
+      updated_at: row.updatedAt.toISOString(),
+    };
+  }
+
+  private cleanReport(raw: unknown, partial = false) {
+    const row = (raw ?? {}) as Record<string, unknown>;
+    const rec = String(row.recommendation ?? 'monitor');
+    if (!['sign', 'monitor', 'reject'].includes(rec)) {
+      throw new BadRequestException('recommendation must be sign, monitor or reject');
+    }
+    const overall = Number(row.overall ?? 6);
+    const potential = row.potential == null || row.potential === '' ? null : Number(row.potential);
+    if (!Number.isInteger(overall) || overall < 1 || overall > 10) {
+      throw new BadRequestException('overall must be 1–10');
+    }
+    if (potential != null && (!Number.isInteger(potential) || potential < 1 || potential > 10)) {
+      throw new BadRequestException('potential must be 1–10');
+    }
+    const ratings = row.ratings && typeof row.ratings === 'object' ? row.ratings : {};
+    const data: Record<string, unknown> = {
+      overall,
+      potential,
+      ratings,
+      recommendation: rec,
+      strengths: row.strengths == null ? null : String(row.strengths).slice(0, 4000),
+      weaknesses: row.weaknesses == null ? null : String(row.weaknesses).slice(0, 4000),
+      notes: row.notes == null ? null : String(row.notes).slice(0, 4000),
+    };
+    if (!partial) {
+      const playerId = Number(row.player_id ?? row.playerId);
+      const dataSet = String(row.data_set ?? row.dataSet ?? '');
+      const playerName = String(row.player_name ?? row.playerName ?? '').trim();
+      if (!Number.isInteger(playerId) || playerId <= 0) throw new BadRequestException('Invalid player id');
+      if (!/^[a-z0-9-]{1,64}$/.test(dataSet)) throw new BadRequestException('Invalid data set');
+      if (!playerName) throw new BadRequestException('Player name is required');
+      data.playerId = playerId;
+      data.dataSet = dataSet;
+      data.playerName = playerName.slice(0, 160);
+      data.team = row.team == null ? null : String(row.team).slice(0, 160);
+      data.position = row.position == null ? null : String(row.position).slice(0, 80);
+    }
+    return data;
+  }
+
+  async listScoutingReports(userId: string, playerId?: number, dataSet?: string) {
+    const rows = await this.prisma.scoutingReport.findMany({
+      where: {
+        userId,
+        ...(playerId ? { playerId } : {}),
+        ...(dataSet ? { dataSet } : {}),
+      },
+      orderBy: { updatedAt: 'desc' },
+      take: 200,
+    });
+    return { reports: rows.map((r) => this.toReport(r)) };
+  }
+
+  async createScoutingReport(userId: string, raw: unknown) {
+    const data = this.cleanReport(raw);
+    const row = await this.prisma.scoutingReport.create({
+      data: { ...(data as object), userId } as never,
+    });
+    return this.toReport(row);
+  }
+
+  async updateScoutingReport(userId: string, id: string, raw: unknown) {
+    const existing = await this.prisma.scoutingReport.findFirst({ where: { id, userId } });
+    if (!existing) throw new NotFoundException('Report not found');
+    const data = this.cleanReport(raw, true);
+    const row = await this.prisma.scoutingReport.update({ where: { id }, data: data as never });
+    return this.toReport(row);
+  }
+
+  async deleteScoutingReport(userId: string, id: string) {
+    const existing = await this.prisma.scoutingReport.findFirst({ where: { id, userId } });
+    if (!existing) throw new NotFoundException('Report not found');
+    await this.prisma.scoutingReport.delete({ where: { id } });
+    return { message: 'Report deleted' };
+  }
+
+  async getScoutNote(userId: string, scope: string, refKey: string) {
+    if (!scope || !refKey || scope.length > 40 || refKey.length > 160) {
+      throw new BadRequestException('Invalid note key');
+    }
+    const row = await this.prisma.scoutNote.findUnique({
+      where: { userId_scope_refKey: { userId, scope, refKey } },
+    });
+    return { note: row ? { scope: row.scope, refKey: row.refKey, body: row.body, updatedAt: row.updatedAt.toISOString() } : null };
+  }
+
+  async putScoutNote(userId: string, raw: unknown) {
+    const row = (raw ?? {}) as Record<string, unknown>;
+    const scope = String(row.scope ?? '');
+    const refKey = String(row.refKey ?? row.ref ?? '');
+    const body = String(row.body ?? '').slice(0, 8000);
+    if (!/^[a-z0-9-]{1,40}$/.test(scope) || !refKey || refKey.length > 160) {
+      throw new BadRequestException('Invalid note key');
+    }
+    const saved = await this.prisma.scoutNote.upsert({
+      where: { userId_scope_refKey: { userId, scope, refKey } },
+      create: { userId, scope, refKey, body },
+      update: { body },
+    });
+    return { scope: saved.scope, refKey: saved.refKey, body: saved.body, updatedAt: saved.updatedAt.toISOString() };
   }
 }

@@ -328,8 +328,14 @@ export class TeamsService {
   }
 
   async compareTeams(teamIds: string[]) {
-    if (teamIds.length < 2) {
+    if (!Array.isArray(teamIds) || teamIds.length < 2) {
       throw new BadRequestException('At least 2 teams required for comparison');
+    }
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (teamIds.some((id) => !uuid.test(id))) {
+      throw new BadRequestException(
+        'Each team id must be a UUID. Numeric Football-Data club ids are available at /football/teams/:id.',
+      );
     }
 
     const teams = await Promise.all(

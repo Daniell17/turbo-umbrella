@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { positionNeedles } from '../../common/position-groups';
 
 export type WarehousePlayerResult = {
   id: string;
@@ -109,7 +110,16 @@ export class StatsQueryService {
       where.league = { contains: params.league, mode: 'insensitive' };
     }
     if (params.position) {
-      where.position = { contains: params.position, mode: 'insensitive' };
+      const needles = positionNeedles(params.position);
+      delete where.position;
+      where.AND = [
+        { position: { not: 'TEAM' } },
+        {
+          OR: needles.map((needle) => ({
+            position: { contains: needle, mode: 'insensitive' as const },
+          })),
+        },
+      ];
     }
     if (params.season) {
       where.season = params.season;

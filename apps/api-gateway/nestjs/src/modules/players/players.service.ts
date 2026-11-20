@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { FootballService } from '../football/football.service';
+import { positionNeedles } from '../../common/position-groups';
 
 @Injectable()
 export class PlayersService {
@@ -27,11 +28,11 @@ export class PlayersService {
       const raw = Array.isArray(list) ? list : [];
       let filtered = raw;
       if (position) {
-        const posLower = String(position).toLowerCase();
-        filtered = filtered.filter(
-          (p: any) =>
-            (p?.position ?? p?.positionShort ?? '').toLowerCase().includes(posLower),
-        );
+        const needles = positionNeedles(String(position));
+        filtered = filtered.filter((p: any) => {
+          const label = (p?.position ?? p?.positionShort ?? '').toLowerCase();
+          return needles.some((needle) => label.includes(needle));
+        });
       }
       if (teamId) {
         const tid = String(teamId);

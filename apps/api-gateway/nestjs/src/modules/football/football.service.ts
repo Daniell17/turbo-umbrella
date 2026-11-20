@@ -15,6 +15,7 @@ import {
 import {
   LEAGUE_CODE_MAP,
   addDays,
+  attachVenueSplits,
   clampMatchDateTo,
   competitionCode,
   extractStandingsTable,
@@ -50,6 +51,9 @@ import { toGatewayException, withRetry } from './upstream-http';
 /** Football-Data free tier: 10 requests/minute per key. */
 const UPSTREAM_LIMIT_PER_MIN = 10;
 const STALE_TTL_MS = 24 * 60 * 60 * 1000;
+/** Same upstream filter for /football/live and match-day live. LIVE = IN_PLAY + PAUSED. */
+const FD_LIVE_MATCHES_PATH = '/matches?status=LIVE';
+const QUOTA_COOLDOWN_KEY = 'football_data:quota-cooldown';
 
 export interface ClubSummary {
   id?: number;
@@ -148,9 +152,55 @@ export class FootballService {
     };
   }
 
+  private cooldownKey(cacheKey: string): string {
+    return `${cacheKey}:cooldown`;
+  }
+
+  private rateLimited(retryAfter: number): HttpException {
+    return new HttpException(
+      {
+        statusCode: 429,
+        message: 'Football-Data.org rate limit reached. Try again shortly.',
+        retryAfter,
+      },
+      HttpStatus.TOO_MANY_REQUESTS,
+    );
+  }
+
+  private retryAfterOf(exception: HttpException): number {
+    const body = exception.getResponse();
+    if (body && typeof body === 'object' && 'retryAfter' in body) {
+      const n = Number((body as { retryAfter?: unknown }).retryAfter);
+      if (Number.isFinite(n) && n > 0) return n;
+    }
+    return 60;
+  }
+
+  /** Remember a 429 so the next caller is served from cache instead of Football-Data. */
+  private async rememberCooldown(cacheKey: string, retryAfterSec: number): Promise<void> {
+    const ttl = Math.max(1, retryAfterSec) * 1000;
+    const until = Date.now() + ttl;
+    await Promise.all([
+      this.cacheManager.set(this.cooldownKey(cacheKey), until, ttl),
+      this.cacheManager.set(QUOTA_COOLDOWN_KEY, until, ttl),
+    ]).catch(() => undefined);
+  }
+
+  private async cooldownRemaining(cacheKey: string): Promise<number | null> {
+    const now = Date.now();
+    const [pathUntil, globalUntil] = await Promise.all([
+      this.cacheManager.get<number>(this.cooldownKey(cacheKey)).catch(() => undefined),
+      this.cacheManager.get<number>(QUOTA_COOLDOWN_KEY).catch(() => undefined),
+    ]);
+    const until = Math.max(pathUntil ?? 0, globalUntil ?? 0);
+    if (!until || until <= now) return null;
+    return Math.max(1, Math.ceil((until - now) / 1000));
+  }
+
   /**
    * GET an upstream path with caching (`ttlSec`), request coalescing, retries and a stale fallback.
    * Concurrent callers for the same path share one upstream request.
+   * A recent 429 is cached and served from the stale copy so browsers cannot multiply the quota hit.
    */
   private async request<T>(path: string, ttlSec = 300): Promise<T> {
     const cacheKey = `football_data:${path}`;
@@ -159,6 +209,16 @@ export class FootballService {
 
     const pending = this.inFlight.get(cacheKey) as Promise<T> | undefined;
     if (pending) return pending;
+
+    const cooled = await this.cooldownRemaining(cacheKey);
+    if (cooled != null) {
+      const staleDuringCooldown = await this.cacheManager.get<T>(`${cacheKey}:stale`).catch(() => undefined);
+      if (staleDuringCooldown !== undefined && staleDuringCooldown !== null) {
+        this.logger.warn(`Serving stale data for ${path} during Football-Data cooldown`);
+        return staleDuringCooldown;
+      }
+      throw this.rateLimited(cooled);
+    }
 
     const run = (async () => {
       try {
@@ -175,6 +235,9 @@ export class FootballService {
         return data;
       } catch (err) {
         const mapped = toGatewayException(err);
+        if (mapped.getStatus() === HttpStatus.TOO_MANY_REQUESTS) {
+          await this.rememberCooldown(cacheKey, this.retryAfterOf(mapped));
+        }
         // Serve yesterday's data rather than an error, except for "doesn't exist" answers.
         if (mapped.getStatus() !== HttpStatus.NOT_FOUND) {
           const stale = await this.cacheManager.get<T>(`${cacheKey}:stale`).catch(() => undefined);
@@ -208,7 +271,7 @@ export class FootballService {
   }
 
   async getLiveMatches(_query?: GetLiveMatchesQueryDto): Promise<LiveMatchesResponseDto> {
-    const data = await this.request<FdMatchList>('/matches?status=LIVE', 60);
+    const data = await this.request<FdMatchList>(FD_LIVE_MATCHES_PATH, 60);
     return this.toLiveResponse(this.normalizeAll(data.matches), { live: 'all' });
   }
 
@@ -262,12 +325,23 @@ export class FootballService {
     return this.toLiveResponse(h2h, { id: matchId, homeId, awayId, h2h: true });
   }
 
+  private assertFootballDataTeamId(teamId: number): void {
+    if (!Number.isInteger(teamId) || teamId <= 0) {
+      throw new HttpException(
+        { statusCode: 400, message: 'teamId must be a positive Football-Data club id' },
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+  }
+
   async getTeamById(teamId: number): Promise<LiveMatchesResponseDto> {
+    this.assertFootballDataTeamId(teamId);
     const data = await this.request<FdTeam>(`/teams/${teamId}`, 3600);
     return this.toLiveResponse(data ? [data] : [], { id: teamId });
   }
 
   async getTeamMatches(teamId: number, query: GetTeamMatchesQueryDto = {}): Promise<LiveMatchesResponseDto> {
+    this.assertFootballDataTeamId(teamId);
     const params = new URLSearchParams();
     if (query.season) params.set('season', String(query.season));
     const nextN = Number(query.next);
@@ -318,7 +392,7 @@ export class FootballService {
     const term = (searchTerm ?? '').trim().toLowerCase();
     const season = seasonStartYear();
     const results = await Promise.all(
-      (['PL', 'PD', 'SA'] as const).map((code) => this.requestOr<FdTeamList>(`/competitions/${code}/teams?season=${season}`, { teams: [] }, 86_400)),
+      (['PL', 'PD', 'SA', 'BL1', 'FL1'] as const).map((code) => this.requestOr<FdTeamList>(`/competitions/${code}/teams?season=${season}`, { teams: [] }, 86_400)),
     );
     const byId = new Map<number, FdTeam>();
     for (const data of results) for (const t of data.teams ?? []) if (t.id != null && !byId.has(t.id)) byId.set(t.id, t);
@@ -403,7 +477,7 @@ export class FootballService {
       );
     }
     const data = await this.request<FdStandings>(`/competitions/${code}/standings?season=${season}`, 900);
-    return this.toLiveResponse(data.standings ?? [], { leagueId, season });
+    return this.toLiveResponse(attachVenueSplits(data.standings ?? []), { leagueId, season });
   }
 
   async getTopScorers(leagueId: number, season: number): Promise<LiveMatchesResponseDto> {
@@ -432,7 +506,7 @@ export class FootballService {
     const date = new Date().toISOString().slice(0, 10);
 
     const [live, today, standings] = await Promise.all([
-      this.requestOr<FdMatchList>('/matches?status=LIVE', { matches: [] }, 60),
+      this.requestOr<FdMatchList>(FD_LIVE_MATCHES_PATH, { matches: [] }, 60),
       this.getMatchesByDate({ date, league: String(leagueId), season: String(season), timezone: query.timezone }),
       this.getStandings(leagueId, season).catch(() => this.toLiveResponse([], { leagueId, season })),
     ]);

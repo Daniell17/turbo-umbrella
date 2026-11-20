@@ -38,6 +38,7 @@ function resolveDatabaseUrl(): string | undefined {
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(PrismaService.name);
+  public isConnected: boolean = false;
 
   constructor() {
     const datasourceUrl = resolveDatabaseUrl();
@@ -52,8 +53,14 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
   async onModuleInit() {
     this.logger.log('Connecting to database...');
-    await this.$connect();
-    this.logger.log('Database connected successfully');
+    try {
+      await this.$connect();
+      this.isConnected = true;
+      this.logger.log('Database connected successfully');
+    } catch (err) {
+      this.isConnected = false;
+      this.logger.warn(`Database connection failed: ${(err as Error).message}. Continuing in degraded/offline mode.`);
+    }
   }
 
   async onModuleDestroy() {

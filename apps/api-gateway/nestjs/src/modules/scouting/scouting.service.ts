@@ -1,6 +1,32 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { PythonClientService } from '../../shared/integrations/python-client/python-client.service';
+import { FootballService } from '../football/football.service';
+
+/** Common short names so "Liverpool", "Arsenal", "Spurs" and "Man City" resolve. */
+const CLUB_ALIASES: string[][] = [
+  ['liverpool', 'liverpool fc', 'lfc'],
+  ['arsenal', 'arsenal fc'],
+  ['manchester city', 'man city', 'manchester city fc'],
+  ['manchester united', 'man united', 'man utd', 'manchester utd'],
+  ['tottenham hotspur', 'tottenham', 'spurs'],
+  ['nottingham forest', "nott'm forest", 'nottm forest'],
+  ['wolverhampton wanderers', 'wolverhampton', 'wolves'],
+  ['brighton and hove albion', 'brighton'],
+  ['west ham united', 'west ham'],
+  ['newcastle united', 'newcastle'],
+  ['crystal palace', 'palace'],
+  ['aston villa', 'villa'],
+  ['leicester city', 'leicester'],
+  ['athletic bilbao', 'athletic club', 'ath bilbao'],
+  ['atletico madrid', 'atletico de madrid'],
+  ['real sociedad', 'sociedad'],
+  ['bayern munich', 'bayern munchen', 'fc bayern'],
+  ['borussia dortmund', 'dortmund'],
+  ['paris saint germain', 'paris sg', 'psg'],
+  ['inter milan', 'internazionale'],
+  ['ac milan', 'milan'],
+];
 
 @Injectable()
 export class ScoutingService {
@@ -9,19 +35,23 @@ export class ScoutingService {
   constructor(
     private readonly python: PythonClientService,
     private readonly prisma: PrismaService,
+    private readonly football: FootballService,
   ) {}
 
   async searchTeams(query: string) {
-    const key = query.trim();
-    if (!key) return { teams: [] as Array<{ id: string; name: string; source: string }> };
+    const keys = this.lookupKeys(query);
+    if (!keys.length) return { teams: [] as Array<{ id: string; name: string; source: string }> };
+
+    const nameOr = keys.map((key) => ({ name: { contains: key, mode: 'insensitive' as const } }));
+    const warehouseOr = keys.map((key) => ({ teamName: { contains: key, mode: 'insensitive' as const } }));
 
     const [dbTeams, warehouseTeams] = await Promise.all([
       this.prisma.team.findMany({
-        where: { name: { contains: key, mode: 'insensitive' } },
+        where: { OR: nameOr },
         take: 20,
       }),
       this.prisma.teamSeasonStats.findMany({
-        where: { teamName: { contains: key, mode: 'insensitive' } },
+        where: { OR: warehouseOr },
         take: 20,
         orderBy: { updatedAt: 'desc' },
         distinct: ['teamName'],
@@ -135,11 +165,79 @@ export class ScoutingService {
     }
 
     const fuzzy = await this.searchTeams(key);
-    const first = fuzzy.teams[0];
-    if (first && first.name.toLowerCase().includes(key.toLowerCase())) {
-      return { id: first.id, name: first.name, source: first.source };
+    const ranked = [...fuzzy.teams].sort(
+      (a, b) => this.nameDistance(key, a.name) - this.nameDistance(key, b.name),
+    );
+    const best = ranked[0];
+    if (best && this.nameDistance(key, best.name) <= 1) {
+      return { id: best.id, name: best.name, source: best.source };
+    }
+
+    try {
+      const live = await this.football.resolveTeam(key);
+      if (live?.name) {
+        return {
+          id: String(live.footballDataId ?? live.externalId ?? live.id ?? live.name),
+          name: live.name,
+          source: live.source || 'football_data',
+        };
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`Football-Data team resolve failed for "${key}": ${message}`);
     }
     return null;
+  }
+
+  private lookupKeys(query: string): string[] {
+    const raw = query.trim();
+    const norm = this.normalizeClub(raw);
+    if (!norm) return [];
+    const keys = new Set<string>([raw, norm]);
+    for (const group of CLUB_ALIASES) {
+      if (group.some((alias) => this.normalizeClub(alias) === norm)) {
+        group.forEach((alias) => keys.add(alias));
+      }
+    }
+    return [...keys].filter((key) => key.length >= 3);
+  }
+
+  private normalizeClub(name: string): string {
+    return name
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/&/g, ' and ')
+      .replace(/\b(fc|afc|cf|sc)\b/g, ' ')
+      .replace(/[^a-z0-9\s']/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  /** 0 when the names are the same club; otherwise a small edit distance, or a large number. */
+  private nameDistance(query: string, candidate: string): number {
+    const a = this.normalizeClub(query);
+    const b = this.normalizeClub(candidate);
+    if (!a || !b) return 99;
+    if (a === b) return 0;
+    const keys = this.lookupKeys(query).map((key) => this.normalizeClub(key));
+    if (keys.includes(b)) return 0;
+    if (Math.abs(a.length - b.length) > 2 || a.length < 5) return 99;
+    return this.levenshtein(a, b);
+  }
+
+  private levenshtein(a: string, b: string): number {
+    const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+      let corner = prev[0];
+      prev[0] = i;
+      for (let j = 1; j <= b.length; j++) {
+        const upper = prev[j];
+        prev[j] = a[i - 1] === b[j - 1] ? corner : Math.min(corner, upper, prev[j - 1]) + 1;
+        corner = upper;
+      }
+    }
+    return prev[b.length];
   }
 
   private async loadWarehouseTeamStats(teamName: string) {

@@ -124,14 +124,31 @@ export interface FdScorerList {
   scorers?: FdScorer[];
 }
 
+export interface StandingVenueSplit {
+  played: number;
+  win: number;
+  draw: number;
+  lose: number;
+  goals: { for: number; against: number };
+}
+
 export interface FdStandingRow {
   position?: number;
   rank?: number;
   team?: FdTeam;
   playedGames?: number;
   played?: number;
+  won?: number;
+  draw?: number;
+  lost?: number;
+  goalsFor?: number;
+  goalsAgainst?: number;
   points?: number;
   goalDifference?: number;
+  /** League HOME table for this club, when Football-Data sent one. */
+  home?: StandingVenueSplit;
+  /** League AWAY table for this club, when Football-Data sent one. */
+  away?: StandingVenueSplit;
 }
 
 export interface FdStandingGroup {

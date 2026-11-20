@@ -13,12 +13,12 @@ import {
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
 import { SimulatorService } from './simulator.service';
-import { JwtAuthGuard } from '../auth/guards/auth.guards';
+import { SimulatorAuthGuard } from '../auth/guards/auth.guards';
 import { parseOptionalInt } from '../../common/utils/parse-optional-int';
 
 @ApiTags('Simulation')
 @Controller('intelligence/simulator')
-@UseGuards(JwtAuthGuard)
+@UseGuards(SimulatorAuthGuard)
 @ApiBearerAuth()
 export class SimulatorController {
   constructor(private readonly simulatorService: SimulatorService) {}

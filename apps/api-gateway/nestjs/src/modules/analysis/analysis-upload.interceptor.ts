@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   CallHandler,
   ExecutionContext,
   Injectable,
@@ -11,6 +12,9 @@ import { Observable, from } from 'rxjs';
 import { switchMap } from 'rxjs/operators';
 import multer from 'multer';
 import { parseMaxFileSize } from '../../common/upload/upload.config';
+
+/** Reject empty/fake uploads that only look like video by extension (audit H1). */
+const MIN_VIDEO_BYTES = 64 * 1024;
 
 @Injectable()
 export class AnalysisUploadInterceptor implements NestInterceptor {
@@ -51,6 +55,15 @@ export class AnalysisUploadInterceptor implements NestInterceptor {
       new Promise<void>((resolve, reject) => {
         this.upload.single('video')(req, res, (error: unknown) => {
           if (!error) {
+            const file = req.file as Express.Multer.File | undefined;
+            if (file && (!file.buffer || file.buffer.length < MIN_VIDEO_BYTES)) {
+              reject(
+                new BadRequestException(
+                  `Video file is too small to be valid (minimum ${MIN_VIDEO_BYTES} bytes)`,
+                ),
+              );
+              return;
+            }
             resolve();
             return;
           }

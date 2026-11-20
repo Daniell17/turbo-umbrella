@@ -263,6 +263,61 @@ export function pickLastN<T>(list: T[], n: number): T[] {
   return list.slice(-n).reverse();
 }
 
+function venueSplit(row: FdStandingRow): NonNullable<FdStandingRow['home']> {
+  const win = Number(row.won ?? 0);
+  const draw = Number(row.draw ?? 0);
+  const lose = Number(row.lost ?? 0);
+  const derived = win + draw + lose;
+  const played = row.playedGames ?? row.played ?? derived;
+  return {
+    played,
+    win,
+    draw,
+    lose,
+    goals: { for: Number(row.goalsFor ?? 0), against: Number(row.goalsAgainst ?? 0) },
+  };
+}
+
+function indexVenueTable(table: FdStandingRow[] | undefined): Map<number, NonNullable<FdStandingRow['home']>> {
+  const byTeam = new Map<number, NonNullable<FdStandingRow['home']>>();
+  for (const row of table ?? []) {
+    const id = row?.team?.id;
+    if (id == null) continue;
+    byTeam.set(id, venueSplit(row));
+  }
+  return byTeam;
+}
+
+/**
+ * Football-Data publishes HOME and AWAY as separate tables, not fields on TOTAL.
+ * Copy them onto each TOTAL row so home + away equals the league table.
+ */
+export function attachVenueSplits(groups: FdStandingGroup[]): FdStandingGroup[] {
+  if (!Array.isArray(groups) || groups.length === 0) return groups ?? [];
+  const homeByTeam = indexVenueTable(groups.find((g) => g?.type === 'HOME')?.table);
+  const awayByTeam = indexVenueTable(groups.find((g) => g?.type === 'AWAY')?.table);
+  const enriched =
+    homeByTeam.size === 0 && awayByTeam.size === 0
+      ? groups
+      : groups.map((group) => {
+          if (group?.type !== 'TOTAL' || !Array.isArray(group.table)) return group;
+          return {
+            ...group,
+            table: group.table.map((row) => {
+              const id = row?.team?.id;
+              if (id == null) return row;
+              const home = homeByTeam.get(id);
+              const away = awayByTeam.get(id);
+              if (!home && !away) return row;
+              return { ...row, ...(home ? { home } : {}), ...(away ? { away } : {}) };
+            }),
+          };
+        });
+  const total = enriched.filter((group) => group?.type === 'TOTAL');
+  const rest = enriched.filter((group) => group?.type !== 'TOTAL');
+  return total.length ? [...total, ...rest] : enriched;
+}
+
 /** Find the TOTAL league table inside any of the standings shapes we have seen. */
 export function extractStandingsTable(raw: unknown): FdStandingRow[] {
   const groups: unknown[] = Array.isArray(raw) ? raw : (raw as { standings?: unknown[] })?.standings ?? [];

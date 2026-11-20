@@ -1,4 +1,5 @@
 import { 
+  BadRequestException,
   Controller, 
   Get, 
   Header,
@@ -32,6 +33,10 @@ import {
   StatsBundleQueryDto,
   TeamsQueryDto,
 } from './dto/football.dto';
+
+const footballDataTeamIdPipe = new ParseIntPipe({
+  exceptionFactory: () => new BadRequestException('teamId must be a numeric Football-Data club id'),
+});
 
 @ApiTags('Football')
 @Controller('football')
@@ -255,7 +260,7 @@ export class FootballController {
     example: '5'
   })
   async getTeamMatches(
-    @Param('teamId', ParseIntPipe) teamId: number,
+    @Param('teamId', footballDataTeamIdPipe) teamId: number,
     @Query() query: GetTeamMatchesQueryDto
   ): Promise<LiveMatchesResponseDto> {
     return this.footballService.getTeamMatches(teamId, query);
@@ -285,7 +290,7 @@ export class FootballController {
   })
   @ApiResponse({ status: 200, description: 'Team retrieved successfully' })
   @ApiParam({ name: 'teamId', description: 'Team ID (Football-Data.org)', example: 61 })
-  async getTeamById(@Param('teamId', ParseIntPipe) teamId: number): Promise<LiveMatchesResponseDto> {
+  async getTeamById(@Param('teamId', footballDataTeamIdPipe) teamId: number): Promise<LiveMatchesResponseDto> {
     return this.footballService.getTeamById(teamId);
   }
 

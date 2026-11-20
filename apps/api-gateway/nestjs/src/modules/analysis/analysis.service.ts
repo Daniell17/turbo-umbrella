@@ -179,6 +179,13 @@ export class AnalysisService {
     options?: { deleteVideoOnFailure?: boolean },
   ) {
     try {
+      const mlHealth = await this.python.checkHealth();
+      if (!mlHealth.reachable) {
+        throw new Error(
+          'ML core is unavailable. Video analysis cannot run until the service is restored.',
+        );
+      }
+
       await this.prisma.analysis.update({
         where: { id: analysisId },
         data: {
@@ -457,6 +464,39 @@ export class AnalysisService {
     return null;
   }
 
+  private async notifyAnalysisFailed(analysisId: string, message?: string) {
+    try {
+      const row = await this.prisma.analysis.findUnique({
+        where: { id: analysisId },
+        select: { userId: true, title: true },
+      });
+      if (!row?.userId) return;
+      const recent = await this.prisma.notification.findMany({
+        where: { userId: row.userId, type: 'analysis_failed' },
+        orderBy: { createdAt: 'desc' },
+        take: 20,
+      });
+      const already = recent.some((note) => {
+        const data = note.data as { analysisId?: string } | null;
+        return data?.analysisId === analysisId;
+      });
+      if (already) return;
+      const detail = (message || 'The video could not be processed.').slice(0, 280);
+      await this.prisma.notification.create({
+        data: {
+          userId: row.userId,
+          type: 'analysis_failed',
+          title: 'Analysis failed',
+          message: `${row.title || 'Your analysis'} failed. ${detail}`,
+          data: { analysisId },
+        },
+      });
+    } catch (notifyError) {
+      const text = notifyError instanceof Error ? notifyError.message : String(notifyError);
+      this.logger.warn(`Could not store analysis failure notification: ${text}`);
+    }
+  }
+
   private async handleAnalysisError(
     analysisId: string,
     videoFilePath: string,
@@ -476,6 +516,7 @@ export class AnalysisService {
         },
       });
       this.analysisGateway.emitAnalysisFailed(analysisId, error.message);
+      await this.notifyAnalysisFailed(analysisId, error?.message);
 
       if (videoFilePath && deleteVideoOnFailure) {
         try {
@@ -826,6 +867,8 @@ export class AnalysisService {
     }
 
     const meta = (analysis.analysisMetadata ?? {}) as Record<string, unknown>;
+    const results = (analysis.results ?? {}) as Record<string, unknown>;
+    const storedError = typeof results.error === 'string' ? results.error : null;
     return {
       ...analysis,
       tags: this.normalizeTags(analysis.tags),
@@ -835,6 +878,7 @@ export class AnalysisService {
       degraded: Boolean(meta.degraded ?? meta.degraded_mode),
       mock: Boolean(meta.mock),
       modules_available: meta.modules_available ?? meta.modulesAvailable ?? {},
+      error_message: storedError,
     };
   }
 

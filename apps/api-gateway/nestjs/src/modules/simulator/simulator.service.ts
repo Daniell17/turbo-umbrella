@@ -1,10 +1,11 @@
-import { Injectable, Logger, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, ForbiddenException } from '@nestjs/common';
 
 import { randomUUID } from 'crypto';
 
 import { Prisma } from '@prisma/client';
 
 import { PythonClientService } from '../../shared/integrations/python-client/python-client.service';
+import { throwMappedPythonError } from '../../shared/integrations/python-client/python-error';
 
 import { PrismaService } from '../../common/prisma/prisma.service';
 
@@ -104,8 +105,23 @@ export class SimulatorService {
 
 
 
+  private engine<T>(op: () => Promise<T>): Promise<T> {
+    return op().catch((error: unknown) => throwMappedPythonError(error, 'Simulator'));
+  }
+
+  private requireId(value: string, name: string): string {
+    const id = (value ?? '').trim();
+    if (!id || id.length > 128 || /[\s/\\]/.test(id)) {
+      throw new BadRequestException(`${name} is required`);
+    }
+    return id;
+  }
+
   createScenario(data: unknown) {
-    return this.python.post('/simulator/scenarios', data);
+    if (data == null || typeof data !== 'object' || Array.isArray(data)) {
+      throw new BadRequestException('Scenario body must be an object');
+    }
+    return this.engine(() => this.python.post('/simulator/scenarios', data));
   }
 
   listScenarios() {
@@ -113,36 +129,53 @@ export class SimulatorService {
   }
 
   getScenario(scenarioId: string) {
-    return this.python.get(`/simulator/scenarios/${scenarioId}`);
+    const id = this.requireId(scenarioId, 'scenarioId');
+    return this.engine(() => this.python.get(`/simulator/scenarios/${id}`));
   }
 
   updateScenario(scenarioId: string, updates: unknown) {
-    return this.python.put(`/simulator/scenarios/${scenarioId}`, updates);
+    const id = this.requireId(scenarioId, 'scenarioId');
+    if (updates == null || typeof updates !== 'object' || Array.isArray(updates)) {
+      throw new BadRequestException('Scenario update must be an object');
+    }
+    return this.engine(() => this.python.put(`/simulator/scenarios/${id}`, updates));
   }
 
   deleteScenario(scenarioId: string) {
-    return this.python.delete(`/simulator/scenarios/${scenarioId}`);
+    const id = this.requireId(scenarioId, 'scenarioId');
+    return this.engine(() => this.python.delete(`/simulator/scenarios/${id}`));
   }
 
   simulateMatch(data: unknown) {
-    return this.python.post('/simulator/simulate', data);
+    if (data == null || typeof data !== 'object' || Array.isArray(data)) {
+      throw new BadRequestException('Simulation body must be an object');
+    }
+    return this.engine(() => this.python.post('/simulator/simulate', data));
   }
 
   runSimulation(data: unknown) {
+    if (data == null || typeof data !== 'object' || Array.isArray(data)) {
+      throw new BadRequestException('Simulation body must be an object');
+    }
     this.logger.log('Running simulation via Python API');
-    return this.python.post('/simulator/run', data);
+    return this.engine(() => this.python.post('/simulator/run', data));
   }
 
   getResults(simulationId: string) {
-    return this.python.get(`/simulator/results/${simulationId}`);
+    const id = this.requireId(simulationId, 'simulationId');
+    return this.engine(() => this.python.get(`/simulator/results/${id}`));
   }
 
   whatIf(data: unknown) {
-    return this.python.post('/simulator/what-if', data);
+    if (data == null || typeof data !== 'object' || Array.isArray(data)) {
+      throw new BadRequestException('What-if body must be an object');
+    }
+    return this.engine(() => this.python.post('/simulator/what-if', data));
   }
 
   getWhatIf(analysisId: string) {
-    return this.python.get(`/simulator/what-if/${analysisId}`);
+    const id = this.requireId(analysisId, 'analysisId');
+    return this.engine(() => this.python.get(`/simulator/what-if/${id}`));
   }
 
   listTemplates() {
@@ -150,15 +183,20 @@ export class SimulatorService {
   }
 
   getTemplate(templateId: string) {
-    return this.python.get(`/simulator/templates/${templateId}`);
+    const id = this.requireId(templateId, 'templateId');
+    return this.engine(() => this.python.get(`/simulator/templates/${id}`));
   }
 
   compare(data: unknown) {
-    return this.python.post('/simulator/compare', data);
+    if (data == null || typeof data !== 'object' || Array.isArray(data)) {
+      throw new BadRequestException('Comparison body must be an object');
+    }
+    return this.engine(() => this.python.post('/simulator/compare', data));
   }
 
   getComparison(comparisonId: string) {
-    return this.python.get(`/simulator/compare/${comparisonId}`);
+    const id = this.requireId(comparisonId, 'comparisonId');
+    return this.engine(() => this.python.get(`/simulator/compare/${id}`));
   }
 
 

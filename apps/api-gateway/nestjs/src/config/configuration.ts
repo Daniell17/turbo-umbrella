@@ -33,7 +33,7 @@ export const configuration = () => ({
   email: {
     resendApiKey: process.env.RESEND_API_KEY || '',
     smtpUrl: process.env.SMTP_URL || '',
-    from: process.env.EMAIL_FROM || 'Football Analysis <onboarding@resend.dev>',
+    from: process.env.EMAIL_FROM || 'Pitchside <support@pitchside.app>',
   },
 
   // Prod honesty / feature flags

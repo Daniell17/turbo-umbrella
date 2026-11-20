@@ -64,7 +64,8 @@ export async function createApp(options: { serverless?: boolean } = {}): Promise
       directives: {
         defaultSrc: ["'self'"],
         styleSrc: ["'self'", "'unsafe-inline'"],
-        scriptSrc: ["'self'"],
+        // Swagger UI boots from an inline script. Without this the docs page is blank.
+        scriptSrc: ["'self'", "'unsafe-inline'"],
         imgSrc: ["'self'", 'data:', 'https:'],
       },
     },
@@ -125,23 +126,34 @@ export async function createApp(options: { serverless?: boolean } = {}): Promise
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'Accept', 'X-Request-Id', 'Range'],
-    exposedHeaders: ['Content-Range', 'Accept-Ranges', 'Content-Length'],
+    // Must include every header the frontend request interceptor may send
+    // (see football-analysis-frontend src/lib/api/client.ts).
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'Accept',
+      'X-Request-Id',
+      'Range',
+      'X-Requested-With',
+      'X-CSRF-Token',
+    ],
+    exposedHeaders: ['Content-Range', 'Accept-Ranges', 'Content-Length', 'X-CSRF-Token'],
     optionsSuccessStatus: 200, // For legacy browser support
   });
 
   // API prefix
   const apiPrefix = configService.get('API_PREFIX', 'api/v1');
   app.setGlobalPrefix(apiPrefix, {
-    exclude: ['/', 'health'],
+    exclude: ['/', 'health', 'api/docs', 'api/docs-json', 'api/docs-yaml'],
   });
 
-  // Swagger documentation (disabled in production unless SWAGGER_ENABLED=true)
+  // Swagger documentation (disabled in production unless SWAGGER_ENABLED=true).
+  // /api/docs always responds so frontend links do not 404 when the UI is off.
   const swaggerEnabled = configService.get<boolean>('swagger.enabled');
   if (swaggerEnabled) {
     const config = new DocumentBuilder()
-      .setTitle('Football Tactical Analysis Gateway')
-      .setDescription('NestJS API Gateway for Football Tactical Analysis System')
+      .setTitle('Pitchside API')
+      .setDescription('Pitchside API gateway')
       .setVersion('1.0')
       .addBearerAuth()
       .addTag('Analysis', 'Video analysis endpoints')
@@ -157,12 +169,35 @@ export async function createApp(options: { serverless?: boolean } = {}): Promise
 
     const document = SwaggerModule.createDocument(app, config);
     SwaggerModule.setup('api/docs', app, document, {
+      useGlobalPrefix: false,
+      customSiteTitle: 'Pitchside API',
       swaggerOptions: {
         persistAuthorization: true,
       },
     });
   } else {
-    logger.log('Swagger UI disabled (set SWAGGER_ENABLED=true to enable in production)');
+    const http = app.getHttpAdapter();
+    http.get('/api/docs', (_req: any, res: any) => {
+      res.status(200).type('html').send(
+        '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Pitchside API</title></head>' +
+        '<body style="font-family:sans-serif;max-width:40rem;margin:3rem auto;line-height:1.5">' +
+        '<h1>Pitchside API</h1>' +
+        '<p>Interactive Swagger is turned off on this server. Set SWAGGER_ENABLED=true to open the full UI at this address.</p>' +
+        '</body></html>',
+      );
+    });
+    http.get('/api/docs-json', (_req: any, res: any) => {
+      res.status(200).json({
+        openapi: '3.0.0',
+        info: {
+          title: 'Pitchside API',
+          version: '1.0.0',
+          description: 'Swagger UI is disabled. Set SWAGGER_ENABLED=true to expose the full spec.',
+        },
+        paths: {},
+      });
+    });
+    logger.log('Swagger UI disabled — /api/docs returns a placeholder (set SWAGGER_ENABLED=true for the full UI)');
   }
 
   return app;
@@ -180,7 +215,7 @@ async function bootstrap() {
     : parseInt(String(portRaw || 3001), 10) || 3001;
   await app.listen(port);
 
-  logger.log(`Football Tactical Analysis Gateway running on: http://localhost:${port}`);
+  logger.log(`Pitchside API running on: http://localhost:${port}`);
   if (swaggerEnabled) {
     logger.log(`API Documentation available at: http://localhost:${port}/api/docs`);
   }

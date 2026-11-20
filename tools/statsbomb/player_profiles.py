@@ -10,7 +10,17 @@ import json, os, sys
 from collections import defaultdict
 
 OUT, CACHE = sys.argv[1], sys.argv[2]
-SETS = {"pl-2015-16": "matches_2_27.json", "wc-2022": "matches_43_106.json", "euro-2024": "matches_55_282.json"}
+
+def aggregate_sets():
+    """Same catalogue as build.py. Only seasons with aggregate:true have event caches."""
+    with open(os.path.join(os.path.dirname(__file__), "competitions.json"), encoding="utf-8") as fh:
+        catalog = json.load(fh)
+    return {
+        c["key"]: f"matches_{c['competition_id']}_{c['season_id']}.json"
+        for c in catalog["competitions"] if c.get("aggregate")
+    }
+
+SETS = aggregate_sets()
 GX, GY = 12, 8          # heatmap grid over the 120x80 StatsBomb pitch
 MAX_PASSES = 400        # pass-map cap per player (most recent kept)
 TOUCH = {"Pass", "Carry", "Ball Receipt*", "Shot", "Dribble", "Duel", "Interception", "Ball Recovery", "Clearance", "Block", "Pressure", "Miscontrol", "Dispossessed", "Foul Won"}
