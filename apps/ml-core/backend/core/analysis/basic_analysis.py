@@ -5,6 +5,7 @@ from collections import defaultdict
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.core.analysis.pass_network import build_pass_network
+from backend.core.analysis.teams import canonical_team
 from backend.core.analysis.xg_estimator import estimate_xg_from_events
 
 
@@ -40,10 +41,10 @@ def _compute_possession(results: List[Any]) -> Dict[str, float]:
     for r in results:
         for ev in r.events or []:
             if _event_type(ev) == "possession_change":
-                t = _event_team(ev)
-                if t in ("team1", "home"):
+                canon = canonical_team(_event_team(ev))
+                if canon == "team1":
                     team1 += 1
-                else:
+                elif canon == "team2":
                     team2 += 1
     total = team1 + team2
     if total == 0:
@@ -180,8 +181,10 @@ def build_basic_analysis(analysis_id: str, results: List[Any], summary: Dict[str
         for ev in r.events or []:
             pos = _event_pos(ev)
             if pos:
-                team = _event_team(ev)
-                key = "team1" if team in ("team1", "home") else "team2"
+                canon = canonical_team(_event_team(ev))
+                if canon is None:
+                    continue
+                key = canon
                 hm = heatmaps[key]
                 hm["hotspots"].append({"x": pos[0], "y": pos[1], "intensity": 1.0})
 

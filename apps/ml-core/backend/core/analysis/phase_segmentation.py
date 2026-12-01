@@ -39,10 +39,16 @@ class PhaseSegment:
     metadata: Dict = field(default_factory=dict)
 
 
-_SET_PIECE_EVENT_TYPES = frozenset({
-    "free_kick", "corner_kick", "penalty",
-    "throw_in", "goal_kick", "set_piece",
+# Detector emits potential_* names. Phase logic also accepts the canonical names.
+SET_PIECE_EVENT_TYPES = frozenset({
+    "free_kick", "potential_free_kick",
+    "corner_kick", "potential_corner",
+    "penalty", "potential_penalty",
+    "throw_in", "potential_throw_in",
+    "goal_kick", "potential_goal_kick",
+    "set_piece",
 })
+_SET_PIECE_EVENT_TYPES = SET_PIECE_EVENT_TYPES
 
 _SMOOTHING_WINDOW = 5
 
@@ -70,6 +76,7 @@ class PhaseSegmenter:
         self._frame_count: int = 0
 
         self._last_ball_position: Optional[np.ndarray] = None
+        self._last_ball_timestamp: Optional[float] = None
         self._last_possession_team: Optional[int] = None
 
     # ------------------------------------------------------------------
@@ -82,10 +89,13 @@ class PhaseSegmenter:
         player_positions: List[Tuple[float, float]],
         team_labels: List[int],
         events: Optional[List[Dict]] = None,
+        timestamp: Optional[float] = None,
     ) -> PhaseLabel:
         """Classify the current frame and return the smoothed phase."""
         events = events or []
-        raw = self._raw_classify(ball_position, player_positions, team_labels, events)
+        raw = self._raw_classify(
+            ball_position, player_positions, team_labels, events, timestamp
+        )
 
         self._phase_history.append(raw)
         smoothed = self._majority_vote()
@@ -97,6 +107,8 @@ class PhaseSegmenter:
 
         if ball_position is not None:
             self._last_ball_position = np.asarray(ball_position, dtype=np.float64)
+        if timestamp is not None:
+            self._last_ball_timestamp = float(timestamp)
 
         self._frame_count += 1
         return smoothed
@@ -137,6 +149,7 @@ class PhaseSegmenter:
         self._segments.clear()
         self._frame_count = 0
         self._last_ball_position = None
+        self._last_ball_timestamp = None
         self._last_possession_team = None
 
     # ------------------------------------------------------------------
@@ -149,6 +162,7 @@ class PhaseSegmenter:
         player_positions: List[Tuple[float, float]],
         team_labels: List[int],
         events: List[Dict],
+        timestamp: Optional[float] = None,
     ) -> PhaseLabel:
         event_types = {e.get("type", "") for e in events}
         if event_types & _SET_PIECE_EVENT_TYPES:
@@ -163,10 +177,15 @@ class PhaseSegmenter:
         positions = np.asarray(player_positions, dtype=np.float64)
         labels = np.asarray(team_labels, dtype=np.int32)
 
-        # Rapid ball displacement -> TRANSITION
+        # Rapid ball displacement -> TRANSITION, measured in m/s when we have time.
         if self._last_ball_position is not None:
             displacement = float(np.linalg.norm(ball - self._last_ball_position))
-            if displacement > 15.0:
+            if timestamp is not None and self._last_ball_timestamp is not None:
+                dt = float(timestamp) - self._last_ball_timestamp
+            else:
+                dt = 1.0 / self.fps if self.fps else 0.1
+            speed = displacement / dt if dt > 1e-3 else 0.0
+            if displacement >= 15.0 or (displacement >= 4.0 and speed >= 10.0 and speed <= 40.0):
                 return PhaseLabel.TRANSITION
 
         # Possession change -> TRANSITION

@@ -1,4 +1,5 @@
 import logging
+import math
 import uuid
 import asyncio
 from pathlib import Path
@@ -18,6 +19,60 @@ from backend.api.provenance import (
 )
 
 logger = logging.getLogger(__name__)
+
+DEFAULT_FPS = 30.0
+
+
+def resolve_video_fps(capture) -> float:
+    """Read FPS from the container. Fall back when the value is missing or absurd."""
+    raw = 0.0
+    if capture is not None:
+        try:
+            raw = float(capture.get(cv2.CAP_PROP_FPS))
+        except (TypeError, ValueError):
+            raw = 0.0
+    if not math.isfinite(raw) or raw < 1.0 or raw > 240.0:
+        return DEFAULT_FPS
+    return raw
+
+
+def estimate_pixels_per_meter(field_analyzer, frame_width: float, frame_height: float) -> float:
+    """Metres-per-pixel scale from the homography, or frame width / 105 m."""
+    if frame_width <= 0:
+        return 0.0
+    homography = getattr(field_analyzer, "homography_matrix", None) if field_analyzer is not None else None
+    if homography is not None:
+        origin = (frame_width / 2.0, frame_height / 2.0)
+        offset = (origin[0] + 40.0, origin[1])
+        start = field_analyzer.pixel_to_field_coords(origin)
+        end = field_analyzer.pixel_to_field_coords(offset)
+        if start is not None and end is not None:
+            metres = math.hypot(end[0] - start[0], end[1] - start[1])
+            if metres >= 0.25:
+                return 40.0 / metres
+    return float(frame_width) / 105.0
+
+
+class VideoPipeline:
+    """Tracker, calibration, and tactical state owned by a single video."""
+
+    def __init__(self, detector):
+        from backend.core.tracking.tracker import PlayerTracker
+        from backend.core.analysis.field_analyzer import FieldAnalyzer
+        from backend.core.analysis.formation_analyzer import FormationAnalyzer
+        from backend.core.analysis.tactical_events import TacticalEventDetector
+        from backend.core.analysis.tactical_analyzer import TacticalAnalyzer
+
+        self.detector = detector
+        self.tracker = PlayerTracker()
+        self.field_analyzer = FieldAnalyzer()
+        self.formation_analyzer = FormationAnalyzer()
+        self.event_detector = TacticalEventDetector()
+        self.tactical_analyzer = TacticalAnalyzer(
+            self.field_analyzer,
+            self.formation_analyzer,
+            self.event_detector,
+        )
 
 # Job status lives in this process-local dict while a video is processing.
 # Nest gateway should persist progress on the Prisma Analysis row (source of truth
@@ -48,24 +103,22 @@ class AnalysisService:
 
     def _initialize_modules(self):
         self.modules_available = ANALYSIS_MODULES_AVAILABLE
+        self._weight_detector = None
         if self.modules_available and ANALYSIS_MODULES_AVAILABLE:
             try:
-                self.detector = YOLODetector()
-                self.tracker = PlayerTracker()
-                self.field_analyzer = FieldAnalyzer()
-                self.formation_analyzer = FormationAnalyzer()
-                self.event_detector = TacticalEventDetector()
-                self.tactical_analyzer = TacticalAnalyzer(
-                    self.field_analyzer, 
-                    self.formation_analyzer, 
-                    self.event_detector
-                )
+                # Weights are shared. Caches, tracks, and possession live on a VideoPipeline.
+                self._weight_detector = YOLODetector()
                 logger.info("✅ Analysis modules loaded successfully")
             except Exception as e:
                 logger.error(f"⚠️ Error initializing analysis modules: {e}")
                 self.modules_available = False
         else:
             logger.warning("⚠️ Analysis modules not available - using mock processor")
+
+    def _new_pipeline(self) -> "VideoPipeline":
+        if self._weight_detector is None:
+            raise RuntimeError("Analysis modules are not available")
+        return VideoPipeline(self._weight_detector.spawn())
 
     async def start_analysis(self, video_path: str, filename: str, analysis_id: Optional[str] = None) -> str:
         if not analysis_id:
@@ -105,12 +158,14 @@ class AnalysisService:
                 raise VideoProcessingError(f"Could not open video file: {video_path}")
             
             total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+            fps = resolve_video_fps(cap)
             self._storage[analysis_id]["total_frames"] = total_frames
+            self._storage[analysis_id]["fps"] = fps
             
             frame_count = 0
-            field_detected = False
             frame_skip = 3
             results = []
+            pipeline = self._new_pipeline()
             
             # Initialize tracker on first batch of detections
             tracker_initialized = False
@@ -133,55 +188,56 @@ class AnalysisService:
                 if frame_count % 100 == 0:
                     logger.info(f"Processing frame {frame_count}/{total_frames} ({progress}%)")
 
-                # Field detection (once)
-                if not field_detected and self.field_analyzer:
-                    try:
-                        if self.field_analyzer.detect_field(frame):
-                            field_detected = True
-                    except Exception as e:
-                        logger.error(f"Field detection error: {e}")
+                timestamp_s = frame_count / fps
+                try:
+                    pipeline.field_analyzer.detect_field(frame, timestamp=timestamp_s)
+                except Exception as e:
+                    logger.error(f"Field detection error: {e}")
 
                 # Real pipeline: detect -> track -> formation/tactical/events
                 try:
-                    players, ball = self.detector.detect(frame, use_cache=True)
-                    tracked_boxes: List[Tuple[int, int, int, int]] = []
+                    players, ball = pipeline.detector.detect(frame, use_cache=True)
+                    pipeline.tracker.configure_kinematics(
+                        fps=fps,
+                        frame_stride=frame_skip,
+                        pixels_per_meter=estimate_pixels_per_meter(pipeline.field_analyzer, w, h),
+                    )
                     if not tracker_initialized and players:
-                        self.tracker.init_trackers(frame, players)
+                        pipeline.tracker.init_trackers(frame, players)
                         tracker_initialized = True
-                        tracked_boxes = players
                     elif players or tracker_initialized:
-                        _, tracked_boxes = self.tracker.update(frame, players if players else [])
-                    if not tracked_boxes and players:
-                        tracked_boxes = players
-                    if not tracked_boxes:
+                        pipeline.tracker.update(frame, players if players else [])
+
+                    published = pipeline.tracker.iter_publishable()
+                    if len(published) < 4:
                         continue
 
-                    player_centers_px = [
-                        (b[0] + b[2] / 2.0, b[1] + b[3] / 2.0)
-                        for b in tracked_boxes
-                    ]
+                    player_centers_px = [row[3] for row in published]
+                    team_labels = [row[2] if row[2] is not None else -1 for row in published]
                     ball_center_px = None
                     if ball:
                         ball_center_px = (ball[0] + ball[2] / 2.0, ball[1] + ball[3] / 2.0)
 
                     # Convert to pitch coordinates (field if calibrated, else normalized)
                     player_positions_pitch: List[Tuple[float, float]] = []
-                    if self.field_analyzer and self.field_analyzer.homography_matrix is not None:
+                    field = pipeline.field_analyzer
+                    if field.homography_matrix is not None:
                         for cx, cy in player_centers_px:
-                            fp = self.field_analyzer.pixel_to_field_coords((cx, cy))
+                            fp = field.pixel_to_field_coords((cx, cy))
                             if fp is not None:
                                 player_positions_pitch.append(fp)
-                        if not player_positions_pitch and player_centers_px:
-                            for cx, cy in player_centers_px:
-                                player_positions_pitch.append((cx / w * 105.0, cy / h * 68.0))
+                        if len(player_positions_pitch) != len(player_centers_px):
+                            player_positions_pitch = [
+                                (cx / w * 105.0, cy / h * 68.0) for cx, cy in player_centers_px
+                            ]
                     else:
                         for cx, cy in player_centers_px:
                             player_positions_pitch.append((cx / w * 105.0, cy / h * 68.0))
 
                     ball_position_pitch: Optional[Tuple[float, float]] = None
                     if ball_center_px:
-                        if self.field_analyzer and self.field_analyzer.homography_matrix is not None:
-                            ball_position_pitch = self.field_analyzer.pixel_to_field_coords(ball_center_px)
+                        if field.homography_matrix is not None:
+                            ball_position_pitch = field.pixel_to_field_coords(ball_center_px)
                         if ball_position_pitch is None:
                             ball_position_pitch = (
                                 ball_center_px[0] / w * 105.0,
@@ -191,13 +247,13 @@ class AnalysisService:
                     if len(player_positions_pitch) < 4:
                         continue
 
-                    # Run tactical analysis (formation, events, positioning, insights)
-                    raw_analysis = self.tactical_analyzer.analyze_frame(
+                    raw_analysis = pipeline.tactical_analyzer.analyze_frame(
                         frame,
                         player_positions_pitch,
                         ball_position_pitch,
                         frame_number=frame_count,
-                        team_labels=None,
+                        team_labels=team_labels,
+                        fps=fps,
                     )
 
                     # Emit result every N frames to limit storage
@@ -286,7 +342,7 @@ class AnalysisService:
         frame_h: int,
     ) -> AnalysisResult:
         """Convert tactical_analyzer output to API AnalysisResult."""
-        ts = int(raw.get("frame_number", frame_count))
+        ts = float(raw.get("timestamp", frame_count))
         formations = raw.get("formations")
         formation_model = None
         if formations and isinstance(formations, dict):
@@ -306,7 +362,7 @@ class AnalysisService:
                 events_list.append(
                     TacticalEvent(
                         type=str(ev.get("type", "unknown")),
-                        timestamp=int(ev.get("timestamp", ts)),
+                        timestamp=float(ev.get("timestamp", ts)),
                         position=pos_obj,
                         team=ev.get("team"),
                         intensity=ev.get("intensity"),

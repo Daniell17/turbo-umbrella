@@ -29,6 +29,8 @@ import math
 from backend.core.analysis.models import TacticalMetrics, TacticalInsight
 from backend.core.analysis.metrics.positioning import PositioningCalculator
 from backend.core.analysis.metrics.insights import InsightGenerator
+from backend.core.analysis.phase_segmentation import SET_PIECE_EVENT_TYPES
+from backend.core.analysis.teams import canonical_team
 
 logger = logging.getLogger(__name__)
 
@@ -127,7 +129,8 @@ class TacticalAnalyzer:
     def analyze_frame(self, frame, player_positions: List[Tuple[float, float]],
                      ball_position: Optional[Tuple[float, float]],
                      frame_number: int = 0,
-                     team_labels: Optional[List[int]] = None) -> Dict[str, Any]:
+                     team_labels: Optional[List[int]] = None,
+                     fps: float = 30.0) -> Dict[str, Any]:
         """
         Perform comprehensive tactical analysis for current frame.
 
@@ -146,7 +149,8 @@ class TacticalAnalyzer:
             analyser infers teams by splitting on the median x-coordinate.
         """
         start_time = time.time()
-        timestamp = frame_number / 30.0 if frame_number > 0 else len(self.analysis_history) / 30.0
+        safe_fps = float(fps) if fps and fps > 1.0 else 30.0
+        timestamp = frame_number / safe_fps if frame_number > 0 else len(self.analysis_history) / safe_fps
 
         try:
             analysis = {
@@ -171,9 +175,7 @@ class TacticalAnalyzer:
                 analysis['confidence'] = 0.1
                 return analysis
 
-            # Infer team labels when not provided
-            if team_labels is None:
-                team_labels = self._infer_team_labels(player_positions)
+            team_labels = self._resolve_team_labels(player_positions, team_labels)
 
             team1_pos = [p for p, t in zip(player_positions, team_labels) if t == 0]
             team2_pos = [p for p, t in zip(player_positions, team_labels) if t == 1]
@@ -186,7 +188,11 @@ class TacticalAnalyzer:
             if len(player_positions) >= 8:
                 try:
                     formations = self.formation_analyzer.detect_formation(
-                        player_positions, self.field_analyzer
+                        player_positions,
+                        self.field_analyzer,
+                        jersey_color_labels=team_labels,
+                        timestamp=timestamp,
+                        positions_are_pixels=False,
                     )
                     if formations:
                         analysis['formations'] = formations
@@ -201,7 +207,8 @@ class TacticalAnalyzer:
                     'player_positions': player_positions,
                     'ball_position': ball_position,
                     'timestamp': timestamp,
-                    'frame_number': frame_number
+                    'frame_number': frame_number,
+                    'team_labels': team_labels,
                 }
                 events = self.event_detector.detect_events(frame_data)
                 analysis['events'] = events
@@ -306,6 +313,22 @@ class TacticalAnalyzer:
         median_x = float(np.median(xs))
         return [0 if x < median_x else 1 for x in xs]
 
+    def _resolve_team_labels(
+        self,
+        player_positions: List[Tuple[float, float]],
+        team_labels: Optional[List[int]],
+    ) -> List[int]:
+        """Use jersey labels when present and fill only the missing ones from x-position."""
+        if not team_labels or len(team_labels) != len(player_positions):
+            return self._infer_team_labels(player_positions)
+        if all(label in (0, 1) for label in team_labels):
+            return [int(label) for label in team_labels]
+        inferred = self._infer_team_labels(player_positions)
+        resolved = []
+        for index, label in enumerate(team_labels):
+            resolved.append(int(label) if label in (0, 1) else inferred[index])
+        return resolved
+
     # -----------------------------------------------------------------------
     # 1. Smarter Phase Detection
     # -----------------------------------------------------------------------
@@ -334,11 +357,7 @@ class TacticalAnalyzer:
 
         # ------ immediate overrides (no hysteresis) ------
         event_types = {e.get('type', '') for e in events}
-        set_piece_types = {
-            'free_kick', 'corner_kick', 'penalty', 'throw_in',
-            'goal_kick', 'set_piece',
-        }
-        if event_types & set_piece_types:
+        if event_types & SET_PIECE_EVENT_TYPES:
             self._confirmed_phase = 'set_piece'
             self._phase_buffer.clear()
             return 'set_piece'
@@ -674,7 +693,7 @@ class TacticalAnalyzer:
             if weight > 0:
                 # Try to determine which team triggered it.  Fall back to
                 # 'team1' if unspecified.
-                team = ev.get('team', 'team1')
+                team = canonical_team(ev.get('team')) or 'team1'
                 self._momentum_events.append({
                     'frame': frame_number,
                     'weight': weight,

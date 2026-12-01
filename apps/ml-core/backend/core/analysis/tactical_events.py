@@ -30,6 +30,8 @@ from typing import Dict, List, Tuple, Optional, Any
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
 
+from backend.core.analysis.teams import team_name_from_label
+
 logger = logging.getLogger(__name__)
 
 try:
@@ -81,11 +83,15 @@ class TacticalEventDetector:
         self.phase_history: deque = deque(maxlen=100)
         self.current_phase: str = 'unknown'
 
-        # Velocity buffer for counter-attack detection (last N ball positions)
-        self.ball_position_buffer: deque = deque(maxlen=5)
+        # (x, y, timestamp_seconds). Long enough for a ~1.5 s counter at 10 Hz.
+        self.ball_position_buffer: deque = deque(maxlen=15)
 
-        # Build-up play tracking
-        self.build_up_buffer: deque = deque(maxlen=30)  # ~1 second at 30fps
+        # Build-up play tracking, same (x, y, t) samples.
+        self.build_up_buffer: deque = deque(maxlen=40)
+        self.possession_hysteresis_frames = 3
+        self._possession_candidate: Optional[str] = None
+        self._possession_candidate_streak: int = 0
+        self.last_ball_timestamp: Optional[float] = None
 
         # Defensive recovery tracking (team centroid history)
         self.team_centroid_history: Dict[str, deque] = defaultdict(lambda: deque(maxlen=10))
@@ -133,17 +139,17 @@ class TacticalEventDetector:
 
             events = []
 
+            team_labels = frame_data.get('team_labels')
+
             # Update team clusters for better team identification
-            if len(player_positions) >= 8:
-                self._update_team_clusters(player_positions)
+            if team_labels is not None or len(player_positions) >= 8:
+                self._update_team_clusters(player_positions, team_labels)
 
-            # Update ball position buffer for velocity-based detections
+            sample = None
             if ball_pos:
-                self.ball_position_buffer.append(ball_pos)
-
-            # Update build-up play buffer
-            if ball_pos:
-                self.build_up_buffer.append(ball_pos)
+                sample = (float(ball_pos[0]), float(ball_pos[1]), float(timestamp))
+                self.ball_position_buffer.append(sample)
+                self.build_up_buffer.append(sample)
 
             # Update team centroid history
             self._update_team_centroid_history()
@@ -151,7 +157,7 @@ class TacticalEventDetector:
             # Detect possession changes with improved algorithm
             if ball_pos:
                 possession_event = self._detect_possession_change_advanced(
-                    ball_pos, player_positions, timestamp, frame_number
+                    ball_pos, player_positions, timestamp, frame_number, team_labels
                 )
                 if possession_event:
                     events.append(possession_event)
@@ -233,6 +239,7 @@ class TacticalEventDetector:
             # Update state
             if ball_pos:
                 self.last_ball_position = ball_pos
+                self.last_ball_timestamp = float(timestamp)
 
             return events
 
@@ -240,27 +247,46 @@ class TacticalEventDetector:
             logger.error(f"Event detection error: {e}", exc_info=True)
             return []
 
-    def _update_team_clusters(self, player_positions: List[Tuple[float, float]]):
-        """Update team clusters using K-means for better team identification"""
+    def _update_team_clusters(
+        self,
+        player_positions: List[Tuple[float, float]],
+        team_labels: Optional[List[int]] = None,
+    ):
+        """Group players as team1/team2. Jersey labels win over a spatial split."""
         try:
-            if len(player_positions) < 8:
-                return
+            if (
+                team_labels is not None
+                and len(team_labels) == len(player_positions)
+                and any(label in (0, 1) for label in team_labels)
+            ):
+                grouped = {0: [], 1: []}
+                for pos, label in zip(player_positions, team_labels):
+                    if label in (0, 1):
+                        grouped[int(label)].append(pos)
+                if grouped[0] and grouped[1]:
+                    self.team_clusters.clear()
+                    self.team_centers.clear()
+                    for label, name in ((0, "team1"), (1, "team2")):
+                        arr = np.asarray(grouped[label], dtype=float)
+                        self.team_clusters[name] = arr
+                        self.team_centers[name] = tuple(arr.mean(axis=0))
+                    return
 
-            if not KMEANS_AVAILABLE or KMeans is None:
-                # Fallback to simple median-based separation
+            if len(player_positions) < 8 or not KMEANS_AVAILABLE or KMeans is None:
                 return
 
             positions_array = np.array(player_positions)
-
-            # Use K-means to identify teams
             kmeans = KMeans(n_clusters=2, random_state=42, n_init=10)
             labels = kmeans.fit_predict(positions_array)
-
-            # Store cluster centers
+            # Smaller mean x is team1 so the name does not follow sklearn's arbitrary id.
+            order = sorted(range(2), key=lambda i: float(kmeans.cluster_centers_[i][0]))
+            names = {order[0]: "team1", order[1]: "team2"}
+            self.team_clusters.clear()
+            self.team_centers.clear()
             for i, center in enumerate(kmeans.cluster_centers_):
-                team_id = f'team_{i}'
-                self.team_centers[team_id] = tuple(center)
-                self.team_clusters[team_id] = positions_array[labels == i]
+                name = names[i]
+                self.team_centers[name] = tuple(center)
+                self.team_clusters[name] = positions_array[labels == i]
 
         except Exception as e:
             logger.error(f"Team cluster update error: {e}")
@@ -280,7 +306,7 @@ class TacticalEventDetector:
 
         Args:
             ball_pos: Ball position (x, y)
-            team_id: The team identifier (e.g. 'team_0', 'team_1')
+            team_id: The team identifier ('team1' or 'team2')
             radius: Distance threshold in meters
 
         Returns:
@@ -310,16 +336,15 @@ class TacticalEventDetector:
 
     def _detect_possession_change_advanced(self, ball_pos: Tuple[float, float],
                                           player_positions: List[Tuple[float, float]],
-                                          timestamp: float, frame_number: int) -> Optional[Dict[str, Any]]:
+                                          timestamp: float, frame_number: int,
+                                          team_labels: Optional[List[int]] = None) -> Optional[Dict[str, Any]]:
         """
-        Detect possession changes with improved algorithm including:
-        - Distance-based detection
-        - Team identification
-        - Confidence scoring
-        - Temporal filtering
+        Detect possession changes.
+
+        A new team must be nearest to the ball for ``possession_hysteresis_frames``
+        consecutive samples before the change is emitted. Names are team1/team2.
         """
         try:
-            # Find closest player to ball
             closest_player, closest_distance, player_index = self._find_closest_player_advanced(
                 ball_pos, player_positions
             )
@@ -327,45 +352,67 @@ class TacticalEventDetector:
             if closest_player is None or closest_distance > self.possession_change_threshold:
                 return None
 
-            # Determine current team using improved method
-            current_team = self._determine_team_advanced(closest_player, player_positions)
+            current_team = self._team_for_player(
+                player_index, closest_player, player_positions, team_labels
+            )
+            if current_team is None:
+                return None
 
-            # Check for possession change
-            if self.possession_team != current_team:
-                # Calculate confidence based on distance and team separation
-                confidence = self._calculate_possession_confidence(
-                    closest_distance, ball_pos, player_positions
-                )
+            if current_team == self.possession_team:
+                self._possession_candidate = None
+                self._possession_candidate_streak = 0
+                return None
 
-                # Temporal filtering - avoid rapid changes
-                frames_since_last_change = frame_number - self.last_possession_change_frame
-                if frames_since_last_change < 5:  # Minimum 5 frames between changes
-                    confidence *= 0.5  # Reduce confidence for rapid changes
+            if current_team == self._possession_candidate:
+                self._possession_candidate_streak += 1
+            else:
+                self._possession_candidate = current_team
+                self._possession_candidate_streak = 1
 
-                if confidence > 0.6:  # Threshold for valid change
-                    # Store previous team BEFORE updating possession
-                    previous_team = self.possession_team
-                    self.possession_team = current_team
-                    self.last_possession_change_frame = frame_number
+            if self._possession_candidate_streak < self.possession_hysteresis_frames:
+                return None
 
-                    return {
-                        'type': 'possession_change',
-                        'team': current_team,
-                        'position': ball_pos,
-                        'timestamp': timestamp,
-                        'confidence': confidence,
-                        'distance': float(closest_distance),
-                        'metadata': {
-                            'previous_team': previous_team,
-                            'closest_player_distance': float(closest_distance)
-                        }
-                    }
+            confidence = self._calculate_possession_confidence(
+                closest_distance, ball_pos, player_positions
+            )
+            if confidence <= 0.6:
+                return None
 
-            return None
+            previous_team = self.possession_team
+            self.possession_team = current_team
+            self._possession_candidate = None
+            self._possession_candidate_streak = 0
+            self.last_possession_change_frame = frame_number
+
+            return {
+                'type': 'possession_change',
+                'team': current_team,
+                'position': ball_pos,
+                'timestamp': timestamp,
+                'confidence': confidence,
+                'distance': float(closest_distance),
+                'metadata': {
+                    'previous_team': previous_team,
+                    'closest_player_distance': float(closest_distance)
+                }
+            }
 
         except Exception as e:
             logger.error(f"Possession change detection error: {e}")
             return None
+
+    def _team_for_player(
+        self,
+        player_index: int,
+        player_pos: Tuple[float, float],
+        all_positions: List[Tuple[float, float]],
+        team_labels: Optional[List[int]],
+    ) -> Optional[str]:
+        if team_labels is not None and 0 <= player_index < len(team_labels):
+            named = team_name_from_label(team_labels[player_index])
+            if named is not None:
+                return named
+        return self._determine_team_advanced(player_pos, all_positions)
 
     def _find_closest_player_advanced(self, ball_pos: Tuple[float, float],
                                      player_positions: List[Tuple[float, float]]) -> Tuple[Optional[Tuple[float, float]], float, int]:
@@ -394,7 +441,7 @@ class TacticalEventDetector:
 
         player_array = np.array(player_pos)
 
-        # Use cached team centers if available
+        # Use cached team centers if available. Names are team1 / team2.
         if self.team_centers:
             min_dist = float('inf')
             closest_team = 'team1'
@@ -404,18 +451,14 @@ class TacticalEventDetector:
                 dist = np.linalg.norm(player_array - center_array)
                 if dist < min_dist:
                     min_dist = dist
-                    closest_team = team_id
+                    closest_team = team_name_from_label(team_id) or "team1"
 
             return closest_team
 
-        # Fallback to median-based method
+        # Fallback: left side of the median is team1.
         x_coords = [pos[0] for pos in all_positions]
         median_x = np.median(x_coords)
-
-        if player_pos[0] < median_x:
-            return 'team_left'
-        else:
-            return 'team_right'
+        return 'team1' if player_pos[0] < median_x else 'team2'
 
     def _calculate_possession_confidence(self, distance: float, ball_pos: Tuple[float, float],
                                         player_positions: List[Tuple[float, float]]) -> float:
@@ -442,8 +485,14 @@ class TacticalEventDetector:
             ball_movement = np.linalg.norm(
                 np.array(ball_pos) - np.array(self.last_ball_position)
             )
+            if self.last_ball_timestamp is not None:
+                dt = float(timestamp) - float(self.last_ball_timestamp)
+            else:
+                dt = 0.1
+            speed = ball_movement / dt if dt > 1e-3 else 0.0
 
-            if ball_movement > self.phase_transition_threshold:
+            # A real transition is fast but not a detection teleport.
+            if ball_movement >= 6.0 and 8.0 <= speed <= 40.0:
                 phase = self._determine_phase_advanced(ball_pos, player_positions)
 
                 # Check if phase actually changed
@@ -714,41 +763,37 @@ class TacticalEventDetector:
         3. Players running ahead of the ball in the attacking direction.
         """
         try:
-            buffer = list(self.ball_position_buffer)
+            samples = list(self.ball_position_buffer)
 
             # Need at least 3 positions in the buffer to assess sustained movement
-            if len(buffer) < 3:
+            if len(samples) < 3:
                 return None
 
-            positions = np.array(buffer)
+            positions = np.array([(s[0], s[1]) for s in samples], dtype=float)
+            times = np.array([s[2] if len(s) > 2 else 0.0 for s in samples], dtype=float)
+            duration = float(times[-1] - times[0])
+            if duration < 0.4:
+                return None
 
             # --- 1. Check that the ball was recently in the defensive half ---
-            # At least one of the earlier positions should be in the defensive half
             was_in_defensive_half = any(pos[0] < self.HALF_LENGTH for pos in positions[:-1])
             if not was_in_defensive_half:
                 return None
 
-            # --- 2. Compute per-frame forward (x-axis) displacements ---
-            x_displacements = np.diff(positions[:, 0])  # shape: (N-1,)
-
-            # All frame-to-frame movements should be forward (positive x)
-            if not np.all(x_displacements > 0):
+            # --- 2. Mostly forward, measured in metres per second ---
+            x_displacements = np.diff(positions[:, 0])
+            if float(np.mean(x_displacements > 0)) < 0.7:
                 return None
 
-            # --- 3. Sustained forward acceleration check ---
-            # Total forward displacement across the buffer
             total_forward = float(positions[-1, 0] - positions[0, 0])
-
-            # Average per-frame forward displacement
-            avg_forward_per_frame = total_forward / len(x_displacements)
-
-            # Require meaningful sustained forward movement
-            if total_forward < 20.0 or avg_forward_per_frame < 5.0:
+            forward_speed = total_forward / duration
+            # A counter covers ground quickly. Above ~30 m/s is a detection jump.
+            if total_forward < 12.0 or not (6.0 <= forward_speed <= 30.0):
                 return None
 
-            # Total Euclidean distance across the buffer
             frame_distances = np.linalg.norm(np.diff(positions, axis=0), axis=1)
             total_distance = float(np.sum(frame_distances))
+            avg_forward_per_frame = forward_speed
 
             # --- 4. Check for players ahead of the ball ---
             attacking_players = sum(
@@ -771,8 +816,10 @@ class TacticalEventDetector:
                 'confidence': float(confidence),
                 'metadata': {
                     'attacking_players': attacking_players,
-                    'buffer_length': len(buffer),
+                    'buffer_length': len(samples),
                     'avg_forward_per_frame': float(avg_forward_per_frame),
+                    'forward_speed_mps': float(forward_speed),
+                    'duration_s': float(duration),
                     'was_in_defensive_half': True,
                 }
             }
@@ -895,13 +942,15 @@ class TacticalEventDetector:
         # clustered nearby + ball in attacking half
         if bx > self.HALF_LENGTH and len(self.ball_position_buffer) >= 3:
             recent = list(self.ball_position_buffer)[-3:]
-            max_movement = max(
-                np.linalg.norm(np.array(recent[i]) - np.array(recent[i - 1]))
-                for i in range(1, len(recent))
-            )
+            speeds = []
+            for i in range(1, len(recent)):
+                step = np.linalg.norm(np.array(recent[i][:2]) - np.array(recent[i - 1][:2]))
+                dt = float(recent[i][2] - recent[i - 1][2]) if len(recent[i]) > 2 else 0.1
+                speeds.append(step / dt if dt > 1e-3 else step / 0.1)
+            max_movement = max(speeds) if speeds else 0.0
 
-            # Ball essentially stationary
-            if max_movement < 1.5:
+            # Ball essentially stationary: under 2 m/s, not 1.5 m per sample.
+            if max_movement < 2.0:
                 # Players clustered within 12m of ball
                 nearby = sum(
                     1 for pos in player_positions
@@ -937,12 +986,16 @@ class TacticalEventDetector:
         - Minimum buffer length of 10 frames to avoid false positives.
         """
         try:
-            buffer = list(self.build_up_buffer)
+            samples = list(self.build_up_buffer)
 
-            if len(buffer) < 10:
+            if len(samples) < 8:
                 return None
 
-            positions = np.array(buffer)
+            positions = np.array([(s[0], s[1]) for s in samples], dtype=float)
+            times = np.array([s[2] if len(s) > 2 else 0.0 for s in samples], dtype=float)
+            duration = float(times[-1] - times[0])
+            if duration < 1.2:
+                return None
 
             # Check that >= 80% of buffered positions are in the own half
             in_own_half = positions[:, 0] < self.HALF_LENGTH
@@ -951,16 +1004,17 @@ class TacticalEventDetector:
             if own_half_ratio < 0.8:
                 return None
 
-            # Check ball moves slowly (short passes / controlled dribbling)
-            frame_movements = np.linalg.norm(np.diff(positions, axis=0), axis=1)
-            avg_movement = float(np.mean(frame_movements))
-            max_movement = float(np.max(frame_movements))
+            # Controlled circulation: a few metres per second, no long-ball spike.
+            step_dt = np.diff(times)
+            step_dt = np.where(step_dt > 1e-3, step_dt, 0.1)
+            speeds = np.linalg.norm(np.diff(positions, axis=0), axis=1) / step_dt
+            avg_movement = float(np.mean(speeds))
+            max_movement = float(np.max(speeds))
 
-            # Average movement should be small; no single large spike
-            if avg_movement > 8.0 or max_movement > 20.0:
+            if avg_movement > 6.0 or max_movement > 12.0:
                 return None
 
-            confidence = min(1.0, own_half_ratio * (1.0 - avg_movement / 10.0))
+            confidence = min(1.0, own_half_ratio * (1.0 - avg_movement / 8.0))
 
             return {
                 'type': 'build_up_play',
@@ -972,7 +1026,7 @@ class TacticalEventDetector:
                     'own_half_ratio': own_half_ratio,
                     'avg_ball_movement': avg_movement,
                     'max_ball_movement': max_movement,
-                    'buffer_frames': len(buffer),
+                    'buffer_frames': len(samples),
                 }
             }
 
@@ -1128,7 +1182,8 @@ class TacticalEventDetector:
                     (team_center[0] >= self.HALF_LENGTH and bx < self.HALF_LENGTH)
                 )
             else:
-                in_attacking_half = bx > self.HALF_LENGTH or bx < self.HALF_LENGTH
+                # No team centroid: do not treat every pitch location as the attacking half.
+                in_attacking_half = False
 
             if not in_attacking_half:
                 return None
