@@ -32,6 +32,18 @@ try:
 except ImportError:
     SCIPY_AVAILABLE = False
 
+try:
+    from scipy.signal import savgol_filter
+    SAVGOL_AVAILABLE = True
+except ImportError:
+    savgol_filter = None
+    SAVGOL_AVAILABLE = False
+
+# Grass range matches the pitch color detector so jersey samples ignore the field.
+_GRASS_LOWER = np.array([35, 40, 40], dtype=np.uint8)
+_GRASS_UPPER = np.array([85, 255, 255], dtype=np.uint8)
+_MAX_PLAYER_SPEED_MPS = 12.0
+
 logger = logging.getLogger(__name__)
 
 @dataclass
@@ -57,19 +69,25 @@ class PlayerTracker:
     Uses Hungarian algorithm for optimal detection-to-track association.
     """
     
-    def __init__(self, distance_gate_pixels: float = 150.0, output_smoothing_alpha: float = 0.0):
+    def __init__(self, distance_gate_pixels: float = 150.0, output_smoothing_alpha: float = 0.55):
         self.tracked_objects: Dict[int, TrackedObject] = {}
         self.next_id = 0
-        self.max_disappeared = 30  # Max frames before removing tracker
-        self.min_hits = 3  # Minimum hits before confirming track
+        self.max_disappeared = 15  # Internal re-id window
+        self.max_output_coast = 2  # Confirmed tracks may coast this many updates, then drop out
+        self.min_hits = 3  # Minimum hits before a track is published
         
         # Tracking parameters
         self.iou_threshold = 0.3  # IoU threshold for association
         self.max_distance = 100.0  # Maximum distance for cost normalization
         self.distance_gate_pixels = distance_gate_pixels  # Reject assignments beyond this (px)
         
-        # Optional trajectory smoothing on reported positions (0 = disabled)
-        self.output_smoothing_alpha = output_smoothing_alpha  # EMA weight for current observation
+        # EMA weight on the current (already clamped) observation. 0 disables it.
+        self.output_smoothing_alpha = output_smoothing_alpha
+        self._fps = 30.0
+        self._frame_stride = 1
+        self._pixels_per_meter = 0.0
+        self._team_votes: Dict[int, deque] = defaultdict(lambda: deque(maxlen=9))
+        self._jersey_centers: Optional[np.ndarray] = None
         
         # Kalman filters for each tracked object
         self.kalman_filters: Dict[int, cv2.KalmanFilter] = {}
@@ -83,6 +101,13 @@ class PlayerTracker:
         
         # Team assignment throttle
         self._team_assign_counter: int = 0
+
+    def configure_kinematics(self, fps: float, frame_stride: int = 1, pixels_per_meter: float = 0.0) -> None:
+        """Set the clock and scale used to clamp player steps at 12 m/s."""
+        if fps and fps > 1.0:
+            self._fps = float(fps)
+        self._frame_stride = max(1, int(frame_stride))
+        self._pixels_per_meter = float(pixels_per_meter) if pixels_per_meter and pixels_per_meter > 0 else 0.0
     
     def init_trackers(self, frame: np.ndarray, detections: List[Tuple[int, int, int, int]]):
         """
@@ -151,10 +176,9 @@ class PlayerTracker:
             # ID persistence: return boxes for updated tracks OR confirmed tracks within max_disappeared
             tracked_boxes = self._get_tracked_boxes()
             
-            # Periodically assign teams (every 10 frames) if enough confirmed tracks
+            # Refresh jersey labels every update. Votes lock the id per track.
             self._team_assign_counter += 1
-            confirmed = [o for o in self.tracked_objects.values() if o.hits >= self.min_hits]
-            if confirmed and self._team_assign_counter % 10 == 0:
+            if len(self.tracked_objects) >= 4:
                 self.assign_teams(frame)
             
             # Performance tracking
@@ -203,8 +227,9 @@ class PlayerTracker:
         kf.processNoiseCov = 0.02 * np.eye(4, dtype=np.float32)
         kf.measurementNoiseCov = 0.1 * np.eye(2, dtype=np.float32)
         kf.errorCovPost = np.eye(4, dtype=np.float32)
-        kf.statePre = np.array([center_x, center_y, 0, 0], dtype=np.float32)
-        kf.statePost = np.array([center_x, center_y, 0, 0], dtype=np.float32)
+        state = np.array([[center_x], [center_y], [0], [0]], dtype=np.float32)
+        kf.statePre = state.copy()
+        kf.statePost = state.copy()
         
         self.kalman_filters[obj_id] = kf
         
@@ -216,8 +241,8 @@ class PlayerTracker:
             if obj_id in self.tracked_objects:
                 # Predict
                 prediction = kf.predict()
-                predicted_x = float(prediction[0])
-                predicted_y = float(prediction[1])
+                predicted_x = float(np.asarray(prediction[0]).reshape(-1)[0])
+                predicted_y = float(np.asarray(prediction[1]).reshape(-1)[0])
                 
                 # Update tracked object
                 obj = self.tracked_objects[obj_id]
@@ -295,8 +320,9 @@ class PlayerTracker:
             det_center = (detection[0] + detection[2] / 2, detection[1] + detection[3] / 2)
             for j, obj_id in enumerate(track_ids):
                 tracked_obj = self.tracked_objects[obj_id]
-                iou = self._calculate_iou(detection, tracked_obj.bbox)
-                trk_center = tracked_obj.center
+                pred_bbox = self._predicted_bbox(tracked_obj)
+                iou = self._calculate_iou(detection, pred_bbox)
+                trk_center = tracked_obj.predicted_position or tracked_obj.center
                 distance = np.sqrt(
                     (det_center[0] - trk_center[0]) ** 2 + (det_center[1] - trk_center[1]) ** 2
                 )
@@ -306,6 +332,35 @@ class PlayerTracker:
                 cost_matrix[i, j] = cost
         
         return cost_matrix, distance_matrix
+
+    def _predicted_bbox(self, obj: TrackedObject) -> Tuple[int, int, int, int]:
+        """Box centered on the Kalman prediction, falling back to the last measurement."""
+        if obj.predicted_position is None:
+            return obj.bbox
+        cx, cy = obj.predicted_position
+        w, h = obj.bbox[2], obj.bbox[3]
+        return (int(cx - w / 2.0), int(cy - h / 2.0), w, h)
+
+    def _sample_dt(self) -> float:
+        return self._frame_stride / self._fps if self._fps > 0 else 0.1
+
+    def _clamp_player_step(self, obj: TrackedObject, center_x: float, center_y: float) -> Tuple[float, float]:
+        """Reject measurements that would move a player faster than 12 m/s."""
+        ppm = self._pixels_per_meter
+        dt = self._sample_dt()
+        if ppm <= 0 or dt <= 0 or obj.center is None:
+            return center_x, center_y
+        dx = center_x - obj.center[0]
+        dy = center_y - obj.center[1]
+        dist_px = float(np.hypot(dx, dy))
+        if dist_px <= 1e-6:
+            return center_x, center_y
+        speed = (dist_px / ppm) / dt
+        if speed <= _MAX_PLAYER_SPEED_MPS:
+            return center_x, center_y
+        max_px = _MAX_PLAYER_SPEED_MPS * dt * ppm
+        scale = max_px / dist_px
+        return obj.center[0] + dx * scale, obj.center[1] + dy * scale
     
     def _calculate_iou(self, bbox1: Tuple[int, int, int, int], bbox2: Tuple[int, int, int, int]) -> float:
         """Calculate Intersection over Union between two bounding boxes"""
@@ -336,13 +391,10 @@ class PlayerTracker:
         obj = self.tracked_objects[track_id]
         kf = self.kalman_filters[track_id]
         
-        # Update bounding box
+        # Update bounding box from the raw detection, then clamp the center.
         x, y, w, h = detection
-        obj.bbox = (x, y, w, h)
-        
-        # Update center
-        center_x = float(x + w / 2)
-        center_y = float(y + h / 2)
+        center_x, center_y = self._clamp_player_step(obj, float(x + w / 2), float(y + h / 2))
+        obj.bbox = (int(round(center_x - w / 2.0)), int(round(center_y - h / 2.0)), w, h)
         
         # Update Kalman filter
         measurement = np.array([[center_x], [center_y]], dtype=np.float32)
@@ -350,19 +402,16 @@ class PlayerTracker:
         
         # Update state
         state = kf.statePost
-        obj.center = (float(state[0]), float(state[1]))
-        obj.velocity = (float(state[2]), float(state[3]))
+        obj.center = (
+            float(np.asarray(state[0]).reshape(-1)[0]),
+            float(np.asarray(state[1]).reshape(-1)[0]),
+        )
+        obj.velocity = (
+            float(np.asarray(state[2]).reshape(-1)[0]),
+            float(np.asarray(state[3]).reshape(-1)[0]),
+        )
         
-        # Optional output smoothing: EMA on reported center
-        if self.output_smoothing_alpha > 0 and obj.smoothed_center is not None:
-            alpha = self.output_smoothing_alpha
-            sx, sy = obj.smoothed_center
-            obj.smoothed_center = (
-                alpha * obj.center[0] + (1.0 - alpha) * sx,
-                alpha * obj.center[1] + (1.0 - alpha) * sy,
-            )
-        else:
-            obj.smoothed_center = (obj.center[0], obj.center[1])
+        obj.smoothed_center = self._smooth_center(obj)
         
         # Update trajectory
         obj.trajectory.append(obj.center)
@@ -372,29 +421,64 @@ class PlayerTracker:
         obj.hits += 1
         obj.age += 1
         obj.time_since_update = 0
+
+    def _smooth_center(self, obj: TrackedObject) -> Tuple[float, float]:
+        """EMA, then a causal Savitzky–Golay sample when enough history exists."""
+        measured = obj.center
+        if self.output_smoothing_alpha > 0 and obj.smoothed_center is not None:
+            alpha = self.output_smoothing_alpha
+            sx, sy = obj.smoothed_center
+            ema = (
+                alpha * measured[0] + (1.0 - alpha) * sx,
+                alpha * measured[1] + (1.0 - alpha) * sy,
+            )
+        else:
+            ema = (measured[0], measured[1])
+
+        history = list(obj.trajectory)
+        history.append(ema)
+        if SAVGOL_AVAILABLE and savgol_filter is not None and len(history) >= 5:
+            window = 5 if len(history) < 7 else 7
+            window = min(window, len(history) if len(history) % 2 == 1 else len(history) - 1)
+            if window >= 5:
+                xs = savgol_filter([p[0] for p in history[-window:]], window, 2, mode="interp")
+                ys = savgol_filter([p[1] for p in history[-window:]], window, 2, mode="interp")
+                return (float(xs[-1]), float(ys[-1]))
+        return ema
     
-    def _get_tracked_boxes(self) -> List[Tuple[int, int, int, int]]:
-        """
-        Return bounding boxes for all active tracks: updated this frame or confirmed
-        and within max_disappeared (use predicted bbox for latter). Optionally use
-        smoothed center for output.
-        """
-        result = []
+    def _publishable(self) -> List[TrackedObject]:
+        """Confirmed tracks only, with a short coast so ghosts do not enter tactics."""
+        published = []
         for obj in self.tracked_objects.values():
-            if obj.time_since_update == 0:
-                if self.output_smoothing_alpha > 0 and obj.smoothed_center is not None:
-                    cx, cy = obj.smoothed_center
-                    w, h = obj.bbox[2], obj.bbox[3]
-                    result.append((int(cx - w / 2), int(cy - h / 2), w, h))
-                else:
-                    result.append(obj.bbox)
-            elif obj.hits >= self.min_hits and obj.time_since_update <= self.max_disappeared:
-                if obj.predicted_position:
-                    center_x, center_y = obj.predicted_position
-                    x = int(center_x - obj.bbox[2] / 2)
-                    y = int(center_y - obj.bbox[3] / 2)
-                    result.append((x, y, obj.bbox[2], obj.bbox[3]))
-        return result
+            if obj.hits < self.min_hits:
+                continue
+            if obj.time_since_update > self.max_output_coast:
+                continue
+            published.append(obj)
+        return published
+
+    def iter_publishable(self) -> List[Tuple[int, Tuple[int, int, int, int], Optional[int], Tuple[float, float]]]:
+        """(track id, bbox, team id, center) for tracks that tactics may consume."""
+        rows = []
+        for obj in self._publishable():
+            center = obj.smoothed_center or obj.center
+            if obj.time_since_update == 0 and self.output_smoothing_alpha > 0 and obj.smoothed_center is not None:
+                cx, cy = obj.smoothed_center
+                w, h = obj.bbox[2], obj.bbox[3]
+                bbox = (int(cx - w / 2), int(cy - h / 2), w, h)
+            elif obj.time_since_update == 0:
+                bbox = obj.bbox
+            else:
+                cx, cy = obj.predicted_position or center
+                w, h = obj.bbox[2], obj.bbox[3]
+                bbox = (int(cx - w / 2), int(cy - h / 2), w, h)
+                center = (float(cx), float(cy))
+            rows.append((obj.id, bbox, obj.team_id, (float(center[0]), float(center[1]))))
+        return rows
+
+    def _get_tracked_boxes(self) -> List[Tuple[int, int, int, int]]:
+        """Confirmed tracks only. Unconfirmed and long coasts are not published."""
+        return [row[1] for row in self.iter_publishable()]
     
     def _update_without_detections(self) -> Tuple[bool, List[Tuple[int, int, int, int]]]:
         """Update tracks when no detections are available"""
@@ -417,6 +501,7 @@ class PlayerTracker:
                 del self.kalman_filters[obj_id]
             if obj_id in self.trajectory_history:
                 del self.trajectory_history[obj_id]
+            self._team_votes.pop(obj_id, None)
             logger.debug(f"Removed stale tracker {obj_id}")
     
     def add_new_detection(self, bbox: Tuple[int, int, int, int]) -> int:
@@ -440,56 +525,61 @@ class PlayerTracker:
     
     def assign_teams(self, frame: np.ndarray) -> None:
         """
-        Cluster tracked objects into two teams based on dominant jersey color.
-        Uses k-means (k=2) on the mean HSV color of each player's central bbox region.
-        Requires at least 4 tracked objects; otherwise team_id is left as None.
+        Cluster tracks on upper-torso Lab color with grass removed.
+
+        Cluster ids are aligned to the previous centers so team 0/1 do not swap,
+        and each track keeps a majority vote of its own labels.
         """
         try:
             obj_ids: List[int] = []
             colors: List[np.ndarray] = []
-            h, w = frame.shape[:2]
 
             for obj_id, obj in self.tracked_objects.items():
-                bx, by, bw, bh = obj.bbox
-                # Clamp bbox to frame bounds
-                x1 = max(0, bx)
-                y1 = max(0, by)
-                x2 = min(w, bx + bw)
-                y2 = min(h, by + bh)
-                if x2 <= x1 or y2 <= y1:
+                feature = extract_jersey_lab(frame, obj.bbox)
+                if feature is None:
                     continue
-
-                # Extract central 50 % of the bbox region
-                cw, ch = x2 - x1, y2 - y1
-                cx1 = x1 + cw // 4
-                cy1 = y1 + ch // 4
-                cx2 = x1 + 3 * cw // 4
-                cy2 = y1 + 3 * ch // 4
-                if cx2 <= cx1 or cy2 <= cy1:
-                    continue
-
-                region = frame[cy1:cy2, cx1:cx2]
-                if region.size == 0:
-                    continue
-
-                hsv_region = cv2.cvtColor(region, cv2.COLOR_BGR2HSV)
-                mean_color = hsv_region.mean(axis=(0, 1)).astype(np.float32)
-                obj.dominant_color = (int(mean_color[0]), int(mean_color[1]), int(mean_color[2]))
+                obj.dominant_color = (int(feature[0]), int(feature[1]), 0)
                 obj_ids.append(obj_id)
-                colors.append(mean_color)
+                colors.append(feature)
 
             if len(colors) < 4:
                 return
 
             data = np.array(colors, dtype=np.float32)
             criteria = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_MAX_ITER, 20, 1.0)
-            _, labels, _ = cv2.kmeans(data, 2, None, criteria, 5, cv2.KMEANS_PP_CENTERS)
+            _, labels, centers = cv2.kmeans(data, 2, None, criteria, 5, cv2.KMEANS_PP_CENTERS)
+            labels = labels.reshape(-1).astype(int)
+            centers = np.asarray(centers, dtype=np.float32)
+            labels, centers = self._align_jersey_clusters(labels, centers)
+            self._jersey_centers = centers
 
             for idx, obj_id in enumerate(obj_ids):
-                self.tracked_objects[obj_id].team_id = int(labels[idx][0])
+                vote = int(labels[idx])
+                history = self._team_votes[obj_id]
+                history.append(vote)
+                ones = int(sum(history))
+                zeros = len(history) - ones
+                obj = self.tracked_objects[obj_id]
+                if ones == zeros and obj.team_id is not None:
+                    continue
+                obj.team_id = 1 if ones > zeros else 0
 
         except Exception as e:
             logger.error(f"Team assignment error: {e}", exc_info=True)
+
+    def _align_jersey_clusters(
+        self, labels: np.ndarray, centers: np.ndarray
+    ) -> Tuple[np.ndarray, np.ndarray]:
+        """Permute a new 2-cluster result so it matches the previous center order."""
+        if self._jersey_centers is None or len(centers) < 2:
+            return labels, centers
+        prev = self._jersey_centers
+        same = np.linalg.norm(centers[0] - prev[0]) + np.linalg.norm(centers[1] - prev[1])
+        swap = np.linalg.norm(centers[0] - prev[1]) + np.linalg.norm(centers[1] - prev[0])
+        if swap < same:
+            labels = 1 - labels
+            centers = centers[::-1].copy()
+        return labels, centers
 
     def get_team_positions(self) -> Dict[int, List[Tuple[float, float]]]:
         """Return center positions grouped by team_id for objects with an assigned team."""
@@ -527,5 +617,50 @@ class PlayerTracker:
         self.tracked_objects.clear()
         self.kalman_filters.clear()
         self.trajectory_history.clear()
+        self._team_votes.clear()
+        self._jersey_centers = None
         self.next_id = 0
         logger.info("Tracker reset")
+
+
+def extract_jersey_lab(frame: np.ndarray, bbox: Tuple[int, int, int, int]) -> Optional[np.ndarray]:
+    """Mean Lab a,b of the upper torso, ignoring green grass pixels.
+
+    Lab a/b is Euclidean and does not wrap the way HSV hue does, so red kits
+    stay in one cluster. Returns None when the crop is empty.
+    """
+    if frame is None or frame.size == 0:
+        return None
+    height, width = frame.shape[:2]
+    x, y, bw, bh = bbox
+    x1 = max(0, int(x))
+    y1 = max(0, int(y))
+    x2 = min(width, int(x + bw))
+    y2 = min(height, int(y + bh))
+    if x2 <= x1 or y2 <= y1:
+        return None
+
+    box_w = x2 - x1
+    box_h = y2 - y1
+    tx1 = x1 + int(box_w * 0.25)
+    tx2 = x1 + int(box_w * 0.75)
+    ty1 = y1 + int(box_h * 0.12)
+    ty2 = y1 + int(box_h * 0.45)
+    if tx2 <= tx1 or ty2 <= ty1:
+        return None
+
+    region = frame[ty1:ty2, tx1:tx2]
+    if region.size == 0:
+        return None
+
+    lab = cv2.cvtColor(region, cv2.COLOR_BGR2LAB)
+    hsv = cv2.cvtColor(region, cv2.COLOR_BGR2HSV)
+    grass = cv2.inRange(hsv, _GRASS_LOWER, _GRASS_UPPER)
+    keep = grass == 0
+    if int(keep.sum()) >= 8:
+        samples = lab[keep]
+    else:
+        samples = lab.reshape(-1, 3)
+    if len(samples) == 0:
+        return None
+    return samples[:, 1:3].mean(axis=0).astype(np.float32)

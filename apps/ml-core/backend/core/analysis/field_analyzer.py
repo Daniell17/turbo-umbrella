@@ -12,7 +12,8 @@ from typing import Dict, List, Tuple, Optional, Any
 from dataclasses import dataclass
 
 from backend.core.analysis.field.strategies import (
-    ColorBasedDetector, EdgeBasedDetector, ContourBasedDetector
+    ColorBasedDetector, EdgeBasedDetector, ContourBasedDetector,
+    quadrilateral_from_polygon,
 )
 
 logger = logging.getLogger(__name__)
@@ -39,6 +40,13 @@ class FieldAnalyzer:
         self.calibration: Optional[FieldCalibration] = None
         self._calibration_cache = {}
         self.last_frame_shape: Optional[Tuple[int, int]] = None
+        # Re-estimate when the camera pans or every few seconds. A failed
+        # candidate never replaces a homography that already passed the gate.
+        self.refresh_interval_s = 2.0
+        self.pan_signature_delta = 25.0
+        self._accepted_at: Optional[float] = None
+        self._last_attempt_at: Optional[float] = None
+        self._signature_ref: Optional[np.ndarray] = None
         
         # Strategies
         self.strategies = [
@@ -51,58 +59,128 @@ class FieldAnalyzer:
         self.detection_attempts = 0
         self.successful_detections = 0
         
-    def detect_field(self, frame: np.ndarray, force_redetect: bool = False) -> Optional[np.ndarray]:
-        """Detect field boundaries using strategies"""
+    def detect_field(
+        self,
+        frame: np.ndarray,
+        force_redetect: bool = False,
+        timestamp: Optional[float] = None,
+    ) -> Optional[np.ndarray]:
+        """Detect field boundaries. Refreshes on a pan or a timer, and keeps the last sane quad."""
         try:
-            if not force_redetect and self.field_corners is not None:
-                return self.field_corners
-            
-            self.detection_attempts += 1
             height, width = frame.shape[:2]
             self.last_frame_shape = (height, width)
-            
-            # Try strategies in order
+
+            if self.field_corners is not None and not force_redetect and not self._should_refresh(frame, timestamp):
+                return self.field_corners
+
+            self.detection_attempts += 1
+            self._last_attempt_at = timestamp
+            accepted = False
+
             for name, strategy in self.strategies:
                 corners = strategy.detect(frame)
-                if corners is not None:
-                    logger.info(f"{name.capitalize()}-based detection successful")
-                    
-                    # Validate
-                    validated = self._validate_and_refine_corners(corners, frame.shape)
-                    if validated is not None:
-                        self.field_corners = validated
-                        self._compute_homography_advanced()
-                        self.successful_detections += 1
-                        
-                        # Create calibration object
-                        confidence = self._calculate_detection_confidence(frame, validated)
-                        self.calibration = FieldCalibration(
-                            corners=validated,
-                            homography_matrix=self.homography_matrix,
-                            confidence=confidence,
-                            field_dimensions=self.field_dimensions,
-                            calibration_method=name,
-                            validation_score=self._validate_calibration(frame)
-                        )
-                        return self.field_corners
-            
-            logger.warning("All field detection strategies failed")
-            return None
-            
+                if corners is None:
+                    continue
+                validated = self._validate_and_refine_corners(corners, frame.shape)
+                if validated is None:
+                    continue
+                if not self._homography_is_sane(validated, frame.shape):
+                    logger.info("%s candidate rejected by homography sanity gate", name)
+                    continue
+
+                logger.info("%s-based detection accepted", name.capitalize())
+                self.field_corners = validated
+                self._compute_homography_advanced()
+                self.successful_detections += 1
+                confidence = self._calculate_detection_confidence(frame, validated)
+                self.calibration = FieldCalibration(
+                    corners=validated,
+                    homography_matrix=self.homography_matrix,
+                    confidence=confidence,
+                    field_dimensions=self.field_dimensions,
+                    calibration_method=name,
+                    validation_score=self._validate_calibration(frame),
+                )
+                self._accepted_at = timestamp
+                self._signature_ref = self._frame_signature(frame)
+                accepted = True
+                break
+
+            if not accepted and self.field_corners is None:
+                logger.warning("All field detection strategies failed")
+            return self.field_corners
+
         except Exception as e:
             logger.error(f"Field detection error: {e}", exc_info=True)
-            return None
+            return self.field_corners
+
+    def _should_refresh(self, frame: np.ndarray, timestamp: Optional[float]) -> bool:
+        """True when the camera has moved or the calibration is older than the refresh interval."""
+        if self.field_corners is None:
+            return True
+        if timestamp is not None and self._last_attempt_at is not None:
+            if timestamp - self._last_attempt_at < 0.4:
+                return False
+        if (
+            timestamp is not None
+            and self._accepted_at is not None
+            and timestamp - self._accepted_at >= self.refresh_interval_s
+        ):
+            return True
+        signature = self._frame_signature(frame)
+        if self._signature_ref is not None:
+            delta = float(np.mean(np.abs(signature.astype(np.float32) - self._signature_ref)))
+            if delta >= self.pan_signature_delta:
+                return True
+        return False
+
+    def _frame_signature(self, frame: np.ndarray) -> np.ndarray:
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        small = cv2.resize(gray, (32, 32), interpolation=cv2.INTER_AREA)
+        return small.astype(np.float32)
+
+    def _homography_is_sane(self, corners: np.ndarray, frame_shape: Tuple[int, int]) -> bool:
+        """Reject quads that cover the whole frame, a sliver, or map the image center off the pitch."""
+        height, width = frame_shape[:2]
+        if width <= 0 or height <= 0:
+            return False
+        area = float(cv2.contourArea(np.asarray(corners, dtype=np.float32)))
+        frame_area = float(width * height)
+        if area < 0.12 * frame_area or area > 0.98 * frame_area:
+            return False
+        try:
+            field_points = np.float32([
+                [0, 0],
+                [self.field_dimensions[0], 0],
+                [self.field_dimensions[0], self.field_dimensions[1]],
+                [0, self.field_dimensions[1]],
+            ])
+            homography = cv2.getPerspectiveTransform(
+                np.asarray(corners, dtype=np.float32), field_points
+            )
+            center = cv2.perspectiveTransform(
+                np.array([[[width / 2.0, height / 2.0]]], dtype=np.float32),
+                homography,
+            )
+            cx = float(center[0, 0, 0])
+            cy = float(center[0, 0, 1])
+        except Exception:
+            return False
+        return -8.0 <= cx <= self.field_dimensions[0] + 8.0 and -8.0 <= cy <= self.field_dimensions[1] + 8.0
 
     def _validate_and_refine_corners(self, corners: np.ndarray, frame_shape: Tuple[int, int]) -> Optional[np.ndarray]:
-        """Validate and refine field corners"""
+        """Fit a 4-corner quad, including contours that still have 5–8 vertices."""
         try:
             height, width = frame_shape[:2]
-            if len(corners) != 4: return None
-            
-            # Sort corners
-            sorted_corners = self._sort_corners_advanced(corners)
-            return sorted_corners
-            
+            quad = quadrilateral_from_polygon(corners)
+            if quad is None:
+                return None
+            margin_x = width * 0.08
+            margin_y = height * 0.08
+            for x, y in quad:
+                if x < -margin_x or y < -margin_y or x > width + margin_x or y > height + margin_y:
+                    return None
+            return quad
         except Exception as e:
             logger.error(f"Corner validation error: {e}")
             return None

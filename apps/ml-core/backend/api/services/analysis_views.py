@@ -3,6 +3,7 @@ from typing import Any, Dict, List
 
 from backend.api.models import SimpleStatsView
 from backend.core.analysis.basic_analysis import build_basic_analysis
+from backend.core.analysis.teams import canonical_team
 
 
 def build_simple_view(analysis_id: str, results: List[Any], summary: Dict[str, Any]) -> SimpleStatsView:
@@ -31,10 +32,11 @@ def build_simple_view(analysis_id: str, results: List[Any], summary: Dict[str, A
         for ev in (r.events or []):
             et = getattr(ev, "type", None) or (ev.get("type") if isinstance(ev, dict) else "")
             if et == "possession_change":
-                team = getattr(ev, "team", None) or (ev.get("team") if isinstance(ev, dict) else "team1")
-                if team in ("team1", "home"):
+                team = getattr(ev, "team", None) or (ev.get("team") if isinstance(ev, dict) else None)
+                canon = canonical_team(team)
+                if canon == "team1":
                     team1_poss += 1
-                else:
+                elif canon == "team2":
                     team2_poss += 1
     total_poss = team1_poss + team2_poss
     if total_poss > 0:

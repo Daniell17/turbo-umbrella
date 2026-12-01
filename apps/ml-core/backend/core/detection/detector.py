@@ -30,6 +30,98 @@ import time
 
 logger = logging.getLogger(__name__)
 
+# Inference floor sits under the ball threshold (0.3) so ball boxes are not
+# discarded before the class-specific filter runs. Players stay at 0.5.
+INFERENCE_CONFIDENCE_FLOOR = 0.25
+
+
+class BallMotionModel:
+    """Short-gap ball Kalman. Coasts through brief occlusions and clamps step size."""
+
+    def __init__(self, max_coast: int = 6, max_step_px: float = 80.0):
+        self.max_coast = max_coast
+        self.max_step_px = max_step_px
+        self.kf: Optional[cv2.KalmanFilter] = None
+        self.missed = 0
+        self.size = (12, 12)
+        self.last_center: Optional[Tuple[float, float]] = None
+        self.alive = False
+
+    def reset(self) -> None:
+        self.kf = None
+        self.missed = 0
+        self.last_center = None
+        self.alive = False
+
+    def _new_filter(self, cx: float, cy: float) -> cv2.KalmanFilter:
+        kf = cv2.KalmanFilter(4, 2)
+        kf.measurementMatrix = np.array([[1, 0, 0, 0], [0, 1, 0, 0]], np.float32)
+        kf.transitionMatrix = np.array(
+            [[1, 0, 1, 0], [0, 1, 0, 1], [0, 0, 1, 0], [0, 0, 0, 1]], np.float32
+        )
+        kf.processNoiseCov = 0.05 * np.eye(4, dtype=np.float32)
+        kf.measurementNoiseCov = 0.2 * np.eye(2, dtype=np.float32)
+        kf.errorCovPost = np.eye(4, dtype=np.float32)
+        state = np.array([[cx], [cy], [0], [0]], dtype=np.float32)
+        kf.statePre = state.copy()
+        kf.statePost = state.copy()
+        return kf
+
+    def _clamp_step(self, cx: float, cy: float) -> Tuple[float, float]:
+        if self.last_center is None:
+            return cx, cy
+        dx = cx - self.last_center[0]
+        dy = cy - self.last_center[1]
+        dist = float(np.hypot(dx, dy))
+        if dist <= self.max_step_px or dist == 0.0:
+            return cx, cy
+        scale = self.max_step_px / dist
+        return self.last_center[0] + dx * scale, self.last_center[1] + dy * scale
+
+    def _box(self, cx: float, cy: float) -> Tuple[int, int, int, int]:
+        w, h = self.size
+        return (int(round(cx - w / 2.0)), int(round(cy - h / 2.0)), int(w), int(h))
+
+    def observe(self, bbox: Tuple[int, int, int, int]) -> Tuple[int, int, int, int]:
+        x, y, w, h = bbox
+        cx, cy = self._clamp_step(x + w / 2.0, y + h / 2.0)
+        self.size = (max(1, w), max(1, h))
+        if not self.alive or self.kf is None:
+            self.kf = self._new_filter(cx, cy)
+            self.alive = True
+            self.missed = 0
+            self.last_center = (cx, cy)
+            return self._box(cx, cy)
+        self.kf.predict()
+        self.kf.correct(np.array([[np.float32(cx)], [np.float32(cy)]]))
+        sx = float(np.asarray(self.kf.statePost[0]).reshape(-1)[0])
+        sy = float(np.asarray(self.kf.statePost[1]).reshape(-1)[0])
+        sx, sy = self._clamp_step(sx, sy)
+        self.kf.statePost[0, 0] = np.float32(sx)
+        self.kf.statePost[1, 0] = np.float32(sy)
+        self.missed = 0
+        self.last_center = (sx, sy)
+        return self._box(sx, sy)
+
+    def coast(self) -> Optional[Tuple[int, int, int, int]]:
+        """Predict through a short occlusion. Returns None once the gap is too long."""
+        if not self.alive or self.kf is None:
+            return None
+        self.missed += 1
+        if self.missed > self.max_coast:
+            self.alive = False
+            return None
+        prediction = self.kf.predict()
+        cx, cy = self._clamp_step(
+            float(np.asarray(prediction[0]).reshape(-1)[0]),
+            float(np.asarray(prediction[1]).reshape(-1)[0]),
+        )
+        vx = float(np.asarray(prediction[2]).reshape(-1)[0])
+        vy = float(np.asarray(prediction[3]).reshape(-1)[0])
+        self.kf.statePost = np.array([[cx], [cy], [vx], [vy]], dtype=np.float32)
+        self.last_center = (cx, cy)
+        return self._box(cx, cy)
+
 try:
     from ultralytics import YOLO
     YOLO_AVAILABLE = True
@@ -76,14 +168,33 @@ class YOLODetector:
         # Detection cache for temporal smoothing
         self.detection_cache = deque(maxlen=5)
         
-        # Adaptive confidence thresholds
+        # Adaptive confidence thresholds. Ball stays at 0.3 even when the
+        # player threshold is 0.5; inference itself runs lower so those boxes exist.
         self.adaptive_confidence = {
             'player': confidence_threshold,
-            'ball': max(0.3, confidence_threshold - 0.2)  # Lower threshold for ball
+            'ball': 0.3 if confidence_threshold >= 0.3 else max(0.15, confidence_threshold - 0.05),
         }
+        self._ball_motion = BallMotionModel()
         
         # Initialize model
         self._initialize_model()
+
+    def spawn(self) -> "YOLODetector":
+        """New cache and ball track that share the already loaded weights."""
+        clone = YOLODetector.__new__(YOLODetector)
+        clone.model_path = self.model_path
+        clone.base_confidence = self.base_confidence
+        clone.model = self.model
+        clone.player_class_id = self.player_class_id
+        clone.ball_class_id = self.ball_class_id
+        clone.max_detections = self.max_detections
+        clone.detection_times = deque(maxlen=100)
+        clone.detection_counts = deque(maxlen=100)
+        clone.last_detection_time = None
+        clone.detection_cache = deque(maxlen=5)
+        clone.adaptive_confidence = dict(self.adaptive_confidence)
+        clone._ball_motion = BallMotionModel()
+        return clone
     
     def _initialize_model(self):
         """Initialize YOLO model with error handling"""
@@ -125,13 +236,18 @@ class YOLODetector:
                 require_mock_allowed("Mock YOLO detector")
                 return self._mock_detect(frame)
             
-            # Run detection
-            confidence_threshold = confidence or self.base_confidence
-            results = self.model(processed_frame, verbose=False, conf=confidence_threshold)[0]
+            # Run detection below the ball threshold so class filters can see the ball.
+            player_min = confidence if confidence is not None else self.adaptive_confidence['player']
+            infer_conf = min(INFERENCE_CONFIDENCE_FLOOR, self.adaptive_confidence['ball'], player_min)
+            results = self.model(processed_frame, verbose=False, conf=infer_conf)[0]
             
             # Extract detections
-            players, ball = self._extract_detections(results, scale, frame.shape)
+            players, ball = self._extract_detections(
+                results, scale, frame.shape, player_min=player_min
+            )
             
+            ball = self._stabilize_ball(ball)
+
             # Apply temporal smoothing if enabled
             if use_cache and len(self.detection_cache) > 0:
                 players, ball = self._apply_temporal_smoothing(players, ball)
@@ -179,14 +295,24 @@ class YOLODetector:
         
         return frame, scale
     
+    def _stabilize_ball(
+        self, ball: Optional[Tuple[int, int, int, int]]
+    ) -> Optional[Tuple[int, int, int, int]]:
+        """Correct the ball with a Kalman step, or coast through a short gap."""
+        if ball is not None:
+            return self._ball_motion.observe(ball)
+        return self._ball_motion.coast()
+
     def _extract_detections(self, results: Any, scale: float, 
-                           original_shape: Tuple[int, int, int]) -> Tuple[List[Tuple[int, int, int, int]], Optional[Tuple[int, int, int, int]]]:
+                           original_shape: Tuple[int, int, int],
+                           player_min: Optional[float] = None) -> Tuple[List[Tuple[int, int, int, int]], Optional[Tuple[int, int, int, int]]]:
         """
         Extract player and ball detections from YOLO results.
         """
-        players = []
+        scored_players = []
         ball = None
         best_ball_conf = 0.0
+        player_threshold = self.adaptive_confidence['player'] if player_min is None else player_min
 
         original_height, original_width = original_shape[:2]
         
@@ -214,9 +340,8 @@ class YOLODetector:
             
             # Filter by class and confidence
             if cls == self.player_class_id:
-                # Use adaptive confidence for players
-                if conf >= self.adaptive_confidence['player']:
-                    players.append((x1, y1, w, h))
+                if conf >= player_threshold:
+                    scored_players.append((conf, (x1, y1, w, h)))
             
             elif cls == self.ball_class_id:
                 # Use adaptive confidence for ball (lower threshold)
@@ -225,11 +350,8 @@ class YOLODetector:
                         ball = (x1, y1, w, h)
                         best_ball_conf = conf
         
-        # Limit number of detections
-        if len(players) > self.max_detections:
-            # Keep highest confidence detections
-            # Note: In full implementation, would sort by confidence
-            players = players[:self.max_detections]
+        scored_players.sort(key=lambda item: item[0], reverse=True)
+        players = [bbox for _, bbox in scored_players[: self.max_detections]]
         
         return players, ball
     
@@ -379,6 +501,7 @@ class YOLODetector:
         }
     
     def reset_cache(self):
-        """Reset detection cache"""
+        """Reset detection cache and the ball motion model."""
         self.detection_cache.clear()
+        self._ball_motion.reset()
         logger.info("Detection cache reset")

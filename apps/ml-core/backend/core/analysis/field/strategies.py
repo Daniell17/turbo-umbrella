@@ -1,9 +1,55 @@
 import cv2
 import numpy as np
 import logging
-from typing import Optional, Tuple
+from typing import Optional
 
 logger = logging.getLogger(__name__)
+
+
+def order_quad_corners(corners: np.ndarray) -> np.ndarray:
+    """Order 4 points as top-left, top-right, bottom-right, bottom-left."""
+    points = np.asarray(corners, dtype=np.float32).reshape(-1, 2)
+    sums = points.sum(axis=1)
+    diffs = np.diff(points, axis=1).reshape(-1)
+    rect = np.zeros((4, 2), dtype=np.float32)
+    rect[0] = points[np.argmin(sums)]
+    rect[2] = points[np.argmax(sums)]
+    rect[1] = points[np.argmin(diffs)]
+    rect[3] = points[np.argmax(diffs)]
+    return rect
+
+
+def quadrilateral_from_polygon(points: np.ndarray) -> Optional[np.ndarray]:
+    """Reduce a pitch contour (including 5–8 vertex blobs) to a 4-corner quad.
+
+    Extra vertices that lie on an edge are not sum/diff extremes, so a
+    near-rectangular contour keeps its real corners. Degenerate hulls fall
+    back to the minimum-area rectangle.
+    """
+    pts = np.asarray(points, dtype=np.float32).reshape(-1, 2)
+    if len(pts) < 4:
+        return None
+
+    hull = cv2.convexHull(pts).reshape(-1, 2)
+    if len(hull) < 4:
+        box = cv2.boxPoints(cv2.minAreaRect(pts))
+        return order_quad_corners(box)
+
+    if len(hull) == 4:
+        return order_quad_corners(hull)
+
+    sums = hull.sum(axis=1)
+    diffs = np.diff(hull, axis=1).reshape(-1)
+    indices = [
+        int(np.argmin(sums)),
+        int(np.argmin(diffs)),
+        int(np.argmax(sums)),
+        int(np.argmax(diffs)),
+    ]
+    if len(set(indices)) < 4:
+        box = cv2.boxPoints(cv2.minAreaRect(hull))
+        return order_quad_corners(box)
+    return order_quad_corners(hull[indices])
 
 class FieldDetectionStrategy:
     """Base class for field detection strategies"""
@@ -52,7 +98,7 @@ class ColorBasedDetector(FieldDetectionStrategy):
             approx_poly = cv2.approxPolyDP(field_contour, epsilon, True)
             
             if len(approx_poly) >= 4:
-                return approx_poly.reshape(-1, 2) / scale
+                return quadrilateral_from_polygon(approx_poly.reshape(-1, 2) / scale)
             return None
             
         except Exception as e:
@@ -83,10 +129,10 @@ class EdgeBasedDetector(FieldDetectionStrategy):
             min_x, max_x = min(x_coords), max(x_coords)
             min_y, max_y = min(y_coords), max(y_coords)
             
-            return np.array([
+            return quadrilateral_from_polygon(np.array([
                 [min_x, min_y], [max_x, min_y],
                 [max_x, max_y], [min_x, max_y]
-            ], dtype=np.float32)
+            ], dtype=np.float32))
             
         except Exception as e:
             logger.error(f"Edge-based detection error: {e}")
@@ -108,7 +154,7 @@ class ContourBasedDetector(FieldDetectionStrategy):
             approx = cv2.approxPolyDP(largest, epsilon, True)
             
             if len(approx) >= 4:
-                return approx.reshape(-1, 2).astype(np.float32)
+                return quadrilateral_from_polygon(approx.reshape(-1, 2))
             return None
             
         except Exception as e:

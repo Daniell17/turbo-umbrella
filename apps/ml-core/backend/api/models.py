@@ -11,10 +11,10 @@ class Formation(BaseModel):
 
 class TacticalEvent(BaseModel):
     type: str
-    timestamp: int
+    timestamp: float
     position: Optional[PlayerPosition] = None
     team: Optional[str] = None
-    intensity: Optional[int] = None
+    intensity: Optional[float] = None
     phase: Optional[str] = None
     movement: Optional[float] = None
     player_position: Optional[PlayerPosition] = None
@@ -27,7 +27,7 @@ class Positioning(BaseModel):
     ball_attraction: float
 
 class AnalysisResult(BaseModel):
-    timestamp: int
+    timestamp: float
     formations: Optional[Formation] = None
     events: List[TacticalEvent]
     positioning: Optional[Positioning] = None

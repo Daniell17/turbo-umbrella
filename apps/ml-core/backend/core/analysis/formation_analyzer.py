@@ -173,7 +173,8 @@ class FormationAnalyzer:
     def detect_formation(self, player_positions: List[Tuple[float, float]],
                          field_analyzer,
                          jersey_color_labels: Optional[List[int]] = None,
-                         timestamp: Optional[float] = None) -> Optional[Dict[str, str]]:
+                         timestamp: Optional[float] = None,
+                         positions_are_pixels: bool = False) -> Optional[Dict[str, str]]:
         """
         Detect team formation with enhanced ML-based approach.
 
@@ -195,14 +196,19 @@ class FormationAnalyzer:
 
             ts = timestamp if timestamp is not None else time.time()
 
-            # Convert to field coordinates
+            # The video pipeline already passes pitch metres. Projecting those
+            # through the homography again collapses every player into a corner.
             field_positions = []
             valid_indices = []
             for idx, pos in enumerate(player_positions):
-                field_pos = field_analyzer.pixel_to_field_coords(pos)
-                if field_pos is not None:
-                    field_positions.append(field_pos)
-                    valid_indices.append(idx)
+                if positions_are_pixels and field_analyzer is not None:
+                    field_pos = field_analyzer.pixel_to_field_coords(pos)
+                    if field_pos is None:
+                        continue
+                else:
+                    field_pos = (float(pos[0]), float(pos[1]))
+                field_positions.append(field_pos)
+                valid_indices.append(idx)
 
             if len(field_positions) < 8:
                 logger.warning("Insufficient valid field positions")
@@ -222,9 +228,17 @@ class FormationAnalyzer:
                 logger.warning("Insufficient players per team after separation")
                 return None
 
+            # The side with the smaller mean x defends the left goal and attacks +x.
+            mean1 = float(np.mean([p[0] for p in team1_positions])) if team1_positions else 52.5
+            mean2 = float(np.mean([p[0] for p in team2_positions])) if team2_positions else 52.5
+
             # Detect formation for each team with confidence (raw per-frame result)
-            formation1_detection = self._analyze_team_formation_advanced(team1_positions, 'team1', ts)
-            formation2_detection = self._analyze_team_formation_advanced(team2_positions, 'team2', ts)
+            formation1_detection = self._analyze_team_formation_advanced(
+                team1_positions, 'team1', ts, attack_positive_x=mean1 <= mean2
+            )
+            formation2_detection = self._analyze_team_formation_advanced(
+                team2_positions, 'team2', ts, attack_positive_x=mean2 < mean1
+            )
 
             raw1 = formation1_detection.formation if formation1_detection else 'unknown'
             raw2 = formation2_detection.formation if formation2_detection else 'unknown'
@@ -353,7 +367,8 @@ class FormationAnalyzer:
 
     def _analyze_team_formation_advanced(self, team_positions: List[Tuple[float, float]],
                                          team_id: str,
-                                         timestamp: float = 0.0) -> Optional[FormationDetection]:
+                                         timestamp: float = 0.0,
+                                         attack_positive_x: bool = True) -> Optional[FormationDetection]:
         """
         Analyze team formation using advanced algorithms with confidence scoring.
         """
@@ -361,25 +376,23 @@ class FormationAnalyzer:
             return None
 
         try:
-            # Sort positions by X coordinate (field length)
-            sorted_positions = sorted(team_positions, key=lambda p: p[0])
-
-            # Use DBSCAN to identify defensive lines (handles outliers better)
-            positions_array = np.array(sorted_positions)
+            # Group on raw x, then order defense -> attack for this team's goal.
+            positions_array = np.array(team_positions)
             x_coords = positions_array[:, 0]
-
-            # Group into lines using adaptive threshold
-            lines = self._group_into_lines_advanced(sorted_positions, x_coords)
+            lines = self._group_into_lines_advanced(team_positions, x_coords)
+            if not attack_positive_x:
+                lines = list(reversed(lines))
+            lines = self._absorb_goalkeeper(lines)
 
             if not lines or len(lines) < 2:
                 return None
 
+            # Depth order is the formation. Sorting by size turns 4-2-3-1 into 4-3-2-1
+            # and makes 3-4-3 indistinguishable from 4-3-3.
             line_counts = [len(line) for line in lines]
-            line_counts_sorted = sorted(line_counts, reverse=True)
 
-            # Match to known formations with confidence scoring
             best_match, confidence, alternatives = self._match_formation_advanced(
-                line_counts_sorted, team_positions
+                line_counts, team_positions
             )
 
             # Calculate stability score based on history
@@ -389,7 +402,7 @@ class FormationAnalyzer:
             detection = FormationDetection(
                 formation=best_match,
                 confidence=confidence,
-                line_counts=line_counts_sorted,
+                line_counts=line_counts,
                 player_distribution={f'line_{i}': line for i, line in enumerate(lines)},
                 stability_score=stability_score,
                 alternative_formations=alternatives,
@@ -415,41 +428,49 @@ class FormationAnalyzer:
         x_range = x_max - x_min
         if x_range <= 0:
             return [positions]
-        # Scale-adaptive eps: ~5–10% of span, clamped so it works across pitch sizes
-        eps = float(np.clip(x_range * 0.08, 4.0, 15.0))
-        min_samples = 1 if len(positions) < 8 else 2
+        # Tight eps so a lone striker more than ~6 m ahead stays his own line.
+        # min_samples=1 keeps that singleton instead of marking him as noise
+        # and gluing him to the line behind.
+        eps = float(np.clip(x_range * 0.07, 3.0, 6.5))
 
         x_coords_2d = x_coords.reshape(-1, 1)
-        clustering = DBSCAN(eps=eps, min_samples=min_samples).fit(x_coords_2d)
+        clustering = DBSCAN(eps=eps, min_samples=1).fit(x_coords_2d)
 
-        lines = defaultdict(list)
+        buckets = defaultdict(list)
+        noise = []
         for i, label in enumerate(clustering.labels_):
-            if label != -1:  # Not noise
-                lines[label].append(positions[i])
+            if label == -1:
+                noise.append(positions[i])
+            else:
+                buckets[label].append(positions[i])
 
-        # Convert to list and sort by average X coordinate
-        line_list = list(lines.values())
+        line_list = list(buckets.values())
         line_list.sort(key=lambda line: np.mean([p[0] for p in line]))
 
-        # Handle noise points (outliers) - assign to nearest line
-        for i, label in enumerate(clustering.labels_):
-            if label == -1:  # Noise point
-                if not line_list:
-                    line_list.append([positions[i]])
-                    continue
-                # Find nearest line
-                pos = positions[i]
-                min_dist = float('inf')
-                nearest_line_idx = 0
-                for j, line in enumerate(line_list):
-                    avg_x = np.mean([p[0] for p in line])
-                    dist = abs(pos[0] - avg_x)
-                    if dist < min_dist:
-                        min_dist = dist
-                        nearest_line_idx = j
-                line_list[nearest_line_idx].append(pos)
+        for pos in noise:
+            if not line_list:
+                line_list.append([pos])
+                continue
+            dists = [abs(pos[0] - float(np.mean([p[0] for p in line]))) for line in line_list]
+            nearest = int(np.argmin(dists))
+            if dists[nearest] <= eps:
+                line_list[nearest].append(pos)
+            else:
+                line_list.append([pos])
+                line_list.sort(key=lambda line: np.mean([p[0] for p in line]))
 
         return line_list if line_list else [positions]
+
+    def _absorb_goalkeeper(self, lines: List[List[Tuple[float, float]]]) -> List[List[Tuple[float, float]]]:
+        """Fold a single deepest player into the back line. Leave a lone striker alone."""
+        if len(lines) < 2 or len(lines[0]) != 1 or len(lines[1]) < 3:
+            return lines
+        keeper_x = float(np.mean([p[0] for p in lines[0]]))
+        back_x = float(np.mean([p[0] for p in lines[1]]))
+        if abs(keeper_x - back_x) > 12.0:
+            return lines
+        merged = list(lines[0]) + list(lines[1])
+        return [merged] + list(lines[2:])
 
     def _match_formation_advanced(self, line_counts: List[int],
                                    team_positions: List[Tuple[float, float]]) -> Tuple[str, float, List[Tuple[str, float]]]:
